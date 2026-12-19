@@ -27,6 +27,7 @@ from src.pipelines.prediction_artifacts import MANIFEST_NAME, PredictionRegistry
 from src.pipelines.schemas import LLMReport  # noqa: E402
 from src.retrieval.europe_pmc import Paper  # noqa: E402
 from src.retrieval.vector_store import VectorStore  # noqa: E402
+from tests import imported_doubles  # noqa: E402
 
 QUESTION = "What does this prediction suggest, and what does the literature say?"
 
@@ -126,11 +127,16 @@ def _run(selection, *, provider=None, question=QUESTION):
     )
 
 
+#: Synthetic fixtures and the imported-artifact test doubles, which live apart on purpose:
+#: the generator writes synthetic artifacts only, so a double cannot come out of it.
+BUILD = {**fx.BUILDERS, **imported_doubles.BUILDERS}
+
+
 def _registry(tmp_path, *names, allow_synthetic=True):
     registry = PredictionRegistry(tmp_path)
     ids = []
     for name in names:
-        folder = fx.BUILDERS[name](tmp_path)
+        folder = BUILD[name](tmp_path)
         ids.append(registry.register(folder, registered_utc="2026-12-18T00:00:00Z").prediction_id)
     return registry, ids
 

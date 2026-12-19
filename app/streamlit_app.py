@@ -74,6 +74,10 @@ state.setdefault("pauses", {})
 state.setdefault("shared_pause_key", None)  # request key, when this session hit it
 state.setdefault("shared_reports_used", 0)  # fresh shared-key generations this session
 state.setdefault("served", {})  # request key -> limits.CacheServing, for cached reports
+# request key -> the verified prediction digest the report under it was made for. The key
+# already carries that digest, but the pointer in ``current`` does not, so the pointer is
+# checked against it on every run (see the verification below the selection).
+state.setdefault("report_digest", {})
 
 params = st.query_params
 
@@ -213,6 +217,7 @@ with st.sidebar:
     ):
         state.reports.clear()
         state.served.clear()
+        state.report_digest.clear()
         state.current = {}
         st.rerun()
 
@@ -226,7 +231,11 @@ REGISTRY_ROOT = None if HOSTED else resources.registry_root()
 # selected so the integration can be shown working on a second prediction. Every such
 # prediction is labelled a fixture wherever it appears.
 ALLOW_SYNTHETIC = bool(REGISTRY_ROOT) and resources.allow_synthetic_predictions()
-_wanted = state.prediction_id if REGISTRY_ROOT else None
+# The selected id is honoured whether or not a registry is configured now. Ignoring it when
+# the registry configuration has gone would put the reference prediction's heading over a
+# session that asked about an imported one: the selection must fail instead, and
+# ``select_prediction`` refuses an artifact id with no registry to verify it against.
+_wanted = state.prediction_id
 # Re-verified on every run, not once per session: an artifact that was valid when it was
 # selected and has since been deleted, edited or unregistered must fail here.
 selection_error = None
@@ -244,6 +253,9 @@ views.header()
 
 if selection_error is not None:
     # Nothing below this point may run: no report, no tabs, no downloads, no generation.
+    # Nothing is current either: with no verified prediction there is nothing for a report
+    # pointer to be about, so it is dropped rather than left aimed at the last one.
+    state.current = {}
     st.error(
         f"**{state.prediction_id or 'The selected prediction'}** could not be verified, so "
         f"it is not selected and no report is shown for it.\n\n{selection_error}",
@@ -269,6 +281,16 @@ if selection_error is not None:
     views.about()
     views.terms_of_use()
     st.stop()
+
+# The prediction that was actually verified on this run. The report pointer is checked
+# against it, not against the id it was selected by: an artifact re-registered under the
+# same id with different biology, a different model revision or different provenance has a
+# different digest, and a report generated under the old one is dropped from view rather
+# than shown under the new one's banner.
+DIGEST = selection.cache_digest()
+for _mode, _key in list(state.current.items()):
+    if state.report_digest.get(_key) != DIGEST:
+        state.current.pop(_mode, None)
 
 report = state.reports.get(state.current.get(mode))
 showing_report = report is not None or mode == EXAMPLE
@@ -365,6 +387,7 @@ def serve_cached(identity: limits.CacheIdentity | None, key: str) -> bool:
     cached, serving = hit
     state.reports[key] = cached
     state.served[key] = serving
+    state.report_digest[key] = DIGEST
     state.current[LIVE] = key
     state.show_intro = False
     return True
@@ -480,6 +503,7 @@ def generate(
     if report is None:
         return
     state.reports[key] = report
+    state.report_digest[key] = DIGEST
     state.current[gen_mode] = key
     state.show_intro = False
     if identity is not None:

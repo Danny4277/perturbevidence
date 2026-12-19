@@ -460,18 +460,23 @@ def publications_tab(report: ResearchReport) -> None:
 # ----------------------------------------------------------------------------- prediction
 
 
-def _ranked_chart(predictions: ModelPredictions) -> alt.Chart:
-    df = pd.DataFrame(vm.token_rows(predictions))
+def _ranked_chart(
+    predictions: ModelPredictions, labels: tuple[str, str] = (vm.POSITIVE, vm.NEGATIVE)
+) -> alt.Chart:
+    """The ranked signed tokens. ``labels`` names what the sign is relative to, and the same
+    two strings are the axis values, the legend entries, the tooltip and the table cells: a
+    chart that says "residual" over an artifact that records none would be a claim."""
+    df = pd.DataFrame(vm.token_rows(predictions, labels))
     df["label"] = df["rank"].astype(str) + ". " + df["token"]
     color = alt.Color(
         "direction:N",
-        scale=alt.Scale(domain=[vm.POSITIVE, vm.NEGATIVE], range=[POSITIVE_COLOR, NEGATIVE_COLOR]),
+        scale=alt.Scale(domain=list(labels), range=[POSITIVE_COLOR, NEGATIVE_COLOR]),
         legend=alt.Legend(title=None, orient="top", labelColor=INK_2),
     )
     base = alt.Chart(df).encode(
         x=alt.X(
             "direction:N",
-            sort=[vm.POSITIVE, vm.NEGATIVE],
+            sort=list(labels),
             axis=_axis(title=None, labelAngle=0, labelLimit=240),
         ),
         y=alt.Y("rank:O", axis=_axis(title="Rank (1 = strongest)")),
@@ -490,7 +495,9 @@ def _signed_bars(df: pd.DataFrame, field: str, title: str, domain: list[float]) 
         x=alt.X(
             f"{field}:Q", scale=alt.Scale(domain=domain), axis=_axis(title=title, format="+.2f")
         ),
-        tooltip=["rank", "token", alt.Tooltip(f"{field}:Q", format="+.3f")],
+        # The tooltip carries the quantity's own name, not the dataframe's column name:
+        # hovering a bar must not read "value" where the axis reads something specific.
+        tooltip=["rank", "token", alt.Tooltip(f"{field}:Q", format="+.3f", title=title)],
     )
     bars = base.mark_bar(color=DECODED_COLOR, cornerRadiusEnd=4, height={"band": 0.7})
     labels = base.mark_text(
@@ -581,6 +588,7 @@ def _artifact_prediction_tab(predictions: ModelPredictions, selection) -> None:
             "is a measurement, a prediction of anything, or evidence about any gene.",
             icon=":material/science:",
         )
+    labels = vm.direction_labels(selection)
     st.subheader(f"Ranked signed tokens — {m.model.name}")
     if selection.direction_reference_known:
         st.info(predictions.direction_reference, icon=":material/info:")
@@ -594,26 +602,21 @@ def _artifact_prediction_tab(predictions: ModelPredictions, selection) -> None:
         )
     left, right = st.columns([3, 2])
     with left:
-        st.altair_chart(_ranked_chart(predictions), width="stretch")
+        st.altair_chart(_ranked_chart(predictions, labels), width="stretch")
     with right:
         st.markdown("**Signed tokens as recorded**")
         st.code(predictions.generated_text, language=None, wrap_lines=True)
-        st.dataframe(pd.DataFrame(vm.token_rows(predictions)), hide_index=True, height=300)
+        st.dataframe(pd.DataFrame(vm.token_rows(predictions, labels)), hide_index=True, height=300)
     st.caption(predictions.source)
 
     st.divider()
-    if not selection.decoded_values_available:
-        st.subheader("Decoded magnitudes")
-        st.info(
-            "**No decoded magnitudes are available for this artifact.** It records signed "
-            "gene tokens only. No magnitude chart, table or ranking is shown, because "
-            "there is no magnitude to show — not because one failed to load.",
-            icon=":material/data_alert:",
-        )
+    quantity = vm.decoded_quantity(selection)
+    if not quantity.available:
+        st.subheader(f"Decoded {quantity.label}" if quantity.label else "Decoded magnitudes")
+        st.info(f"**{quantity.unavailable}**", icon=":material/data_alert:")
         return
 
-    representation = (m.decoded_values_representation or "value").replace("_", " ")
-    st.subheader(f"Decoded {representation}")
+    st.subheader(f"Decoded {quantity.label}")
     decoder = m.decoder
     if decoder is not None:
         st.caption(
@@ -622,29 +625,36 @@ def _artifact_prediction_tab(predictions: ModelPredictions, selection) -> None:
         )
     else:
         st.caption("No decoder is recorded for this artifact; the values are as supplied.")
-    rows = []
-    for gene in predictions.genes:
-        value = gene.lfc if gene.lfc is not None else gene.residual
-        rows.append(
-            {
-                "rank": gene.rank,
-                "token": gene.signed,
-                "gene": gene.symbol,
-                representation: value,
-            }
-        )
+    # The column is named for the number that actually arrives, which is not always the one
+    # the manifest's representation names: expression values with a baseline arrive as a
+    # residual, and the heading has to say so.
+    rows = [
+        {
+            "rank": gene.rank,
+            "token": gene.signed,
+            "gene": gene.symbol,
+            "direction": vm.direction_label(gene, labels),
+            quantity.label: getattr(gene, quantity.field),
+        }
+        for gene in predictions.genes
+    ]
     df = pd.DataFrame(rows)
-    values = df[representation]
+    values = df[quantity.label]
     if values.notna().any():
         limit = float(values.abs().max() or 0.1) * 1.1
-        plot = df.rename(columns={representation: "value"})
+        plot = df.rename(columns={quantity.label: "value"})
         st.altair_chart(
-            _signed_bars(plot, "value", representation.title(), [-limit, limit]),
+            _signed_bars(plot, "value", quantity.label, [-limit, limit]),
             width="stretch",
         )
     else:
-        st.caption("Recorded as available, but no value was present for any ranked gene.")
-    with st.expander(f"Table: decoded {representation}"):
+        st.caption(
+            f"The artifact records decoded {quantity.label}, but no value was present for "
+            "any ranked gene."
+        )
+    if quantity.reference:
+        st.caption(f"Each value is relative to: {quantity.reference}")
+    with st.expander(f"Table: decoded {quantity.label}"):
         st.dataframe(df, hide_index=True)
 
 

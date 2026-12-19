@@ -6,7 +6,11 @@
   one committed in v0.1.1: MYC CRISPRi knockdown, K562 control cell 0, one greedy CellGemma
   run. No inference was run in this phase. Every other artifact referred to anywhere in this
   branch is a synthetic fixture with invented numbers, built by `scripts/phase6a_fixtures.py`
-  and labelled as such wherever it can be seen.
+  and labelled as such wherever it can be seen. Every artifact that generator writes is
+  marked synthetic, and the command checks that on the way out. Two valid artifacts that are
+  deliberately *not* marked synthetic exist only as test infrastructure in
+  `tests/imported_doubles.py`, so that the imported-real-artifact path can be exercised at
+  all; the fixture generator cannot produce one, and nothing ships one.
 * **Nothing here says the generalized retrieval retrieves better.** The retrieval work was
   evaluated against synthetic abstracts and mocked providers. That shows the queries are
   built from the selected artifact's own perturbation type, target and cell line, and that a
@@ -27,6 +31,13 @@
   interprets the signs as that reference describes them; nothing verifies that the manifest
   is telling the truth. An artifact's metadata is treated as untrusted for safety (paths,
   checksums, dtypes, sizes) but is taken at its word scientifically.
+* **An absolute expression level cannot be displayed at all.** The prediction schema the
+  application works with carries a log2 fold change and a residual against a baseline. An
+  artifact recording absolute expression values with no baseline therefore has nothing the
+  schema can hold: the Prediction tab says the values are not representable rather than
+  plotting something else under that heading, and an artifact recording expression values
+  *with* a baseline is labelled as the residual it reaches the application as — never as a
+  level. The limitation is in the schema, not in the artifact.
 * **Missing is not zero.** Absent dose, exposure, organism or dataset stays "not recorded"
   through the context, the prompt and the report. The report therefore says less about such
   an artifact than about the reference prediction, which is correct and not a defect.

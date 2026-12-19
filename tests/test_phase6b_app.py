@@ -25,7 +25,10 @@ from src.models.llm import MockLLMProvider  # noqa: E402
 from src.pipelines.prediction_artifacts import MANIFEST_NAME, PredictionRegistry  # noqa: E402
 from src.pipelines.schemas import LLMReport  # noqa: E402
 from src.retrieval.europe_pmc import Paper  # noqa: E402
+from tests import imported_doubles  # noqa: E402
 
+#: The synthetic fixtures and the imported-artifact doubles, which live apart on purpose.
+BUILD = {**fx.BUILDERS, **imported_doubles.BUILDERS}
 APP = str(ROOT / "app" / "streamlit_app.py")
 QUESTION = "Which published work speaks to this prediction?"
 
@@ -144,12 +147,12 @@ def registry(tmp_path, monkeypatch):
     The doubles are what a researcher's own imported artifact looks like to the app; the
     synthetic fixture is what a labelled test fixture looks like. Both are needed, because
     the app treats them differently on purpose. Neither is committed, and neither is a
-    prediction of anything — see ``scripts/phase6a_fixtures._import_double``.
+    prediction of anything — see ``tests/imported_doubles``.
     """
     reg = PredictionRegistry(tmp_path)
     ids = {}
     for name in ("import_double_a", "import_double_b", "signed_tokens_only"):
-        folder = fx.BUILDERS[name](tmp_path)
+        folder = BUILD[name](tmp_path)
         ids[name] = reg.register(folder, registered_utc="2026-12-18T00:00:00Z").prediction_id
     monkeypatch.setenv("BIOCOPILOT_REGISTRY", str(tmp_path))
     monkeypatch.setenv("BIOCOPILOT_ALLOW_SYNTHETIC_PREDICTIONS", "1")
@@ -569,3 +572,225 @@ def test_a_synthetic_artifact_tab_says_the_numbers_are_invented(registry, tmp_pa
     _at, page = _tab_page(ids["signed_tokens_only"], str(tmp_path), monkeypatch)
     assert "SYNTHETIC TEST FIXTURE" in page
     assert "invented" in page
+
+
+# ------------------------------------------- 5. the registry configuration itself
+
+
+def test_a_selected_import_fails_closed_when_the_registry_configuration_disappears(
+    doubles, registry, monkeypatch
+):
+    """The defect this closes: the page ignored a selected artifact id whenever no registry
+    was configured, which turned a vanished registry into a silent return to MYC/K562."""
+    _reg, ids = registry
+    pid = ids["import_double_a"]
+    at = _live(_app())
+    _select(at, pid)
+    _ask(at)
+    assert _shown(at).context.cell_line == "K562"
+
+    monkeypatch.delenv("BIOCOPILOT_REGISTRY")
+    at.run()
+
+    assert at.session_state["prediction_id"] == pid, "the selected id was dropped"
+    assert any("could not be verified" in str(e.value) for e in at.error)
+    assert _shown(at) is None, "a report was still on show for an unverifiable prediction"
+    assert not [b for b in at.button if b.label == "Generate report"]
+    page = " ".join(str(e.value) for e in [*at.markdown, *at.caption, *at.subheader])
+    assert "CRISPRi knockdown of MYC" not in page
+
+
+def test_the_reference_prediction_needs_an_explicit_choice_after_a_registry_disappears(
+    doubles, registry, monkeypatch
+):
+    """With no registry there is exactly one prediction left to choose, and choosing it is
+    still the user's act: the page must not make the choice for them."""
+    _reg, ids = registry
+    at = _live(_app())
+    _select(at, ids["import_double_a"])
+    monkeypatch.delenv("BIOCOPILOT_REGISTRY")
+    at.run()
+    assert any("could not be verified" in str(e.value) for e in at.error)
+    assert not at.text_area
+
+    from src.pipelines.prediction_selection import REFERENCE_ID
+
+    # The recovery picker starts on a placeholder, so the reference prediction is offered
+    # but not selected: it takes the user's own choice to get there.
+    assert at.selectbox[0].options[0] == "— choose a prediction —"
+    assert any("reference run" in label for label in at.selectbox[0].options)
+    assert at.session_state["prediction_id"] == ids["import_double_a"]
+    at.selectbox[0].set_value(REFERENCE_ID).run()
+    assert at.session_state["prediction_id"] is None
+    assert not [e for e in at.error if "could not be verified" in str(e.value)]
+    assert at.text_area
+
+
+def test_a_report_is_suppressed_when_the_same_id_is_re_registered_with_other_biology(
+    doubles, registry, tmp_path
+):
+    """A valid artifact, the same prediction id, the same files and checksums, a different
+    experiment. The report generated under the old identity must stop being shown rather
+    than appear under the new one's heading."""
+    reg, ids = registry
+    pid = ids["import_double_a"]
+    at = _live(_app())
+    _select(at, pid)
+    _ask(at)
+    before = _shown(at)
+    assert before is not None and before.context.cell_line == "K562"
+    key = at.session_state["current"]["live"]
+
+    folder = reg.resolve(pid)
+    imported_doubles.restate_biology(folder, cell_line="HepG2", control_cell_id="99")
+    # Registered afresh under the same id, so the artifact is valid and its recorded
+    # identity matches: what a person re-registering an id they have reused looks like.
+    index = tmp_path / "registry.json"
+    index.write_text('{"artifacts": []}', encoding="utf-8")
+    reg.register(folder, registered_utc="2026-12-19T00:00:00Z")
+    at.run()
+
+    assert not [e for e in at.error if "could not be verified" in str(e.value)], (
+        "the artifact is still valid; only its recorded biology changed"
+    )
+    assert at.session_state["prediction_id"] == pid
+    assert _shown(at) is None, "the old report was shown under the new identity"
+    assert key in at.session_state["reports"], "the report itself is kept, only unshown"
+    page = " ".join(str(e.value) for e in [*at.markdown, *at.caption])
+    assert "HepG2" in page
+
+    # Asking again under the new identity generates a new report with a new key.
+    _ask(at)
+    assert doubles.gemini_calls == 2
+    assert at.session_state["current"]["live"] != key
+    assert _shown(at).context.cell_line == "HepG2"
+
+
+def test_a_report_survives_a_rerun_that_changes_nothing(doubles, registry):
+    """The pointer check must not throw away a report on every ordinary rerun."""
+    _reg, ids = registry
+    at = _live(_app())
+    _select(at, ids["import_double_a"])
+    _ask(at)
+    key = at.session_state["current"]["live"]
+    at.run()
+    assert at.session_state["current"].get("live") == key
+    assert _shown(at) is not None
+    assert doubles.gemini_calls == 1
+
+
+# ------------------------------------------- 6. what the charts and tables actually say
+
+
+def _chart_specs(at) -> list[dict]:
+    """Every rendered Vega-Lite specification on the page, parsed."""
+    import json as _json
+
+    return [_json.loads(e.proto.spec) for e in at.get("vega_lite_chart")]
+
+
+def _chart_data(at, index: int):
+    """The rows actually plotted by one chart, read back out of its Arrow payload."""
+    import io
+
+    import pyarrow as pa
+
+    dataset = at.get("vega_lite_chart")[index].proto.datasets[0]
+    return pa.ipc.open_stream(io.BytesIO(dataset.data.data)).read_pandas()
+
+
+def _axis_titles(spec: dict) -> set[str]:
+    titles = set()
+    for layer in spec.get("layer", [spec]):
+        for channel in layer.get("encoding", {}).values():
+            # One channel, or a list of them: ``tooltip`` is a list of fields.
+            for entry in channel if isinstance(channel, list) else [channel]:
+                if not isinstance(entry, dict):
+                    continue
+                for title in ((entry.get("axis") or {}).get("title"), entry.get("title")):
+                    if title:
+                        titles.add(title)
+    return titles
+
+
+def _shape_registry(tmp_path, name: str, monkeypatch):
+    """One registry holding one fixture, so a shape can be rendered on its own."""
+    root = tmp_path / f"reg-{name}"
+    root.mkdir()
+    reg = PredictionRegistry(root)
+    folder = BUILD[name](root / "built")
+    pid = reg.register(folder, registered_utc="2026-12-18T00:00:00Z").prediction_id
+    return str(root), pid
+
+
+def test_the_reference_chart_labels_are_unchanged(monkeypatch):
+    at, _page = _tab_page(None, None, monkeypatch)
+    specs = _chart_specs(at)
+    assert len(specs) == 3  # ranked tokens, residual, LFC
+    ranked = str(specs[0])
+    assert "Positive residual (+)" in ranked and "Negative residual (−)" in ranked
+    assert "Residual" in _axis_titles(specs[1])
+    assert "LFC" in _axis_titles(specs[2])
+
+
+def test_an_artifact_with_no_decoder_labels_its_tokens_positive_and_negative(
+    registry, tmp_path, monkeypatch
+):
+    """A sign with no recorded reference is a token's sign. The axis, the legend, the
+    tooltip and the table all have to say that, not just the prose beside them."""
+    _reg, ids = registry
+    at, _page = _tab_page(ids["signed_tokens_only"], str(tmp_path), monkeypatch)
+    spec = str(_chart_specs(at)[0])
+    assert "Positive token (+)" in spec and "Negative token (−)" in spec
+    assert "residual" not in spec.lower()
+    table = at.dataframe[0].value
+    assert set(table["direction"]) <= {"Positive token (+)", "Negative token (−)"}
+
+
+def test_an_lfc_artifact_labels_its_chart_table_and_tooltip_log2_fold_change(
+    registry, tmp_path, monkeypatch
+):
+    _reg, ids = registry
+    at, page = _tab_page(ids["import_double_a"], str(tmp_path), monkeypatch)
+    specs = _chart_specs(at)
+    assert len(specs) == 2
+    assert "Positive log2 fold change (+)" in str(specs[0])
+    assert "log2 fold change" in _axis_titles(specs[1])
+    assert "residual" not in str(specs[1]).lower()
+    # The plotted numbers are the artifact's own log2 fold changes, in rank order.
+    plotted = _chart_data(at, 1)
+    assert list(plotted["value"].round(3)) == [0.9, 0.7, 0.5, -0.6, -0.8]
+    table = at.dataframe[1].value
+    assert "log2 fold change" in table.columns
+    assert list(table["log2 fold change"].round(3)) == [0.9, 0.7, 0.5, -0.6, -0.8]
+    assert "Each value is relative to: Invented zero baseline." in page
+
+
+def test_a_residual_is_never_labelled_absolute_expression(tmp_path, monkeypatch):
+    """The defect this closes: an artifact recording expression values and a baseline
+    reaches the application as expression minus that baseline, and the column, axis and
+    tooltip were all titled "expression" -- a residual presented as a level."""
+    root, pid = _shape_registry(tmp_path, "genetic_perturbation", monkeypatch)
+    at, page = _tab_page(pid, root, monkeypatch)
+    label = "expression minus recorded baseline (residual)"
+    assert f"Decoded {label}" in page
+    specs = _chart_specs(at)
+    assert label in _axis_titles(specs[1])
+    table = at.dataframe[1].value
+    assert label in table.columns
+    assert "expression" not in [c.lower() for c in table.columns]
+    # Values − the recorded 0.05 baseline, which is what the schema actually carries.
+    assert list(table[label].round(3)) == [1.35, 1.05, 0.75, -0.95, -1.35]
+    assert list(_chart_data(at, 1)["value"].round(3)) == [1.35, 1.05, 0.75, -0.95, -1.35]
+
+
+def test_absolute_expression_with_no_baseline_states_the_schema_limitation(tmp_path, monkeypatch):
+    """Recorded absolute levels are not representable in the prediction schema. The tab must
+    say so rather than plot something else under that name."""
+    root, pid = _shape_registry(tmp_path, "expression_without_baseline", monkeypatch)
+    at, page = _tab_page(pid, root, monkeypatch)
+    assert "not represented in it and none is shown" in page
+    assert "not expressible here" in page
+    assert len(_chart_specs(at)) == 1, "a magnitude chart was drawn with no magnitude to draw"
+    # An absolute level has no sign to read, so the tokens are labelled as tokens.
+    assert "Positive token (+)" in str(_chart_specs(at)[0])
