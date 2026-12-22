@@ -9,8 +9,14 @@ with ``SYNTHETIC FIXTURE:`` and puts the same warning in the context notes.
 
 Nothing here is committed as data. The builders write into a caller-supplied directory --
 in practice a pytest ``tmp_path`` -- so a synthetic ``.npy`` never sits in the repository
-where it could be mistaken for the reference run, and the application, which loads one
-committed run and offers no artifact picker, cannot reach one.
+where it could be mistaken for the reference run. The application can select a registered
+artifact, but a synthetic one only under an explicit local opt-in, it is labelled a fixture
+wherever it appears, and the execution path refuses to generate a report from one.
+
+Every artifact this script writes is marked synthetic, and ``main`` checks that before it
+prints a path. Valid artifacts that are deliberately *not* marked synthetic -- stand-ins for
+somebody's genuinely imported prediction -- are test infrastructure, not fixtures, and live
+in ``tests/imported_doubles.py``; no invocation of this script can produce one.
 
 Run it to inspect a fixture:
 
@@ -663,7 +669,7 @@ BUILDERS = {
     "escaping_path": escaping_path,
     "undeclared_missing_metadata": undeclared_missing_metadata,
 }
-VALID = (
+VALID_FIXTURES = (
     "genetic_perturbation",
     "lfc_perturbation",
     "expression_without_baseline",
@@ -672,7 +678,25 @@ VALID = (
     "signed_tokens_only",
     "other_cell_line_same_tokens",
 )
+#: Every artifact this module can build is a synthetic fixture. Stand-ins for a genuinely
+#: imported artifact -- valid and *not* marked synthetic -- are test infrastructure and live
+#: in ``tests/imported_doubles.py``, so no invocation of this script can produce one.
+VALID = VALID_FIXTURES
 INVALID = tuple(k for k in BUILDERS if k not in VALID)
+
+
+def _assert_synthetic(name: str, folder: Path) -> None:
+    """Refuse to hand back an artifact this script did not mark synthetic.
+
+    The guarantee is not "we remembered to set the flag in each builder": it is checked on
+    the written manifest, for every builder, on the way out.
+    """
+    data = json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
+    if data.get("synthetic") is not True or not str(data.get("synthetic_note") or "").strip():
+        raise SystemExit(
+            f"{name}: this generator writes synthetic fixtures only, and {folder} is not "
+            "marked synthetic with a note saying so"
+        )
 
 
 def main() -> None:
@@ -683,6 +707,7 @@ def main() -> None:
     names = [args.name] if args.name else sorted(BUILDERS)
     for name in names:
         folder = BUILDERS[name](args.root)
+        _assert_synthetic(name, folder)
         print(f"{name}: {folder}")
 
 
