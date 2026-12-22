@@ -1,0 +1,72 @@
+# Example: disjoint-genes
+#
+# No shared symbol: Jaccard 0 is defined here (the union is not empty), while every per-gene metric is undefined rather than zero.
+#
+# Both sides are labelled SYNTHETIC FIXTURES with invented numbers. This output is an
+# engineering demonstration and is evidence about no gene. Regenerate with
+# python scripts/phase6c_examples.py
+
+Comparison (prediction-comparison-v1), protocol docs/phase6c/comparison-protocol.md
+
+  left:  fixture-compare-base  [artifact]  SYNTHETIC FIXTURE
+         SYNTHETIC — CRISPRi knockdown of MYC, K562
+  right: fixture-compare-disjoint  [artifact]  SYNTHETIC FIXTURE
+         SYNTHETIC — CRISPRi knockdown of MYC, K562
+
+  class: matched_conditions
+         Every recorded condition matches and none is unknown, so this is a reproducibility comparison of two runs of the same thing. No condition was varied, so no difference between the lists can be attributed to one.
+
+Recorded conditions
+  = organism: human  |  human
+  = cell_line: K562  |  K562
+  = dataset: synthetic fixture dataset  |  synthetic fixture dataset
+  = control_cell: 0  |  0
+  = perturbation_kind: genetic  |  genetic
+  = perturbation_type: CRISPRi knockdown  |  CRISPRi knockdown
+  = perturbation_target: MYC  |  MYC
+  = dose: not applicable  |  not applicable
+  = exposure: not applicable  |  not applicable
+  = model_name: synthetic/test-model  |  synthetic/test-model
+  = model_revision: 0000000000000000000000000000000000000000  |  0000000000000000000000000000000000000000
+  = decoding: greedy  |  greedy
+  = generation_settings: {"max_new_tokens": 50}  |  {"max_new_tokens": 50}
+  ? gene_vocabulary: not recorded  |  not recorded
+  ? decoded_values_representation: not recorded  |  not recorded
+  ? decoder_name: not recorded  |  not recorded
+  ? decoder_revision: not recorded  |  not recorded
+  ? baseline_semantics: not recorded  |  not recorded
+
+Descriptive metrics (two generated token lists, nothing more)
+  lengths: left 5, right 5
+  shared (0): none
+  unique to left (5): GATA1, HBG1, HBZ, NOP56, WDR43
+  unique to right (5): CEBPA, KLF1, MYB, RUNX1, SPI1
+  Jaccard: 0.0000
+  top-5: 0/5
+  top-10: 0/5  (k truncated to 5)
+  top-25: 0/5  (k truncated to 5)
+  signed tokens identical: unavailable (undefined) / 0
+  signed tokens opposite:  unavailable (undefined) / 0
+  mean |rank difference|:  unavailable (undefined)
+  Spearman rho: unavailable (insufficient_data)  (shared genes: 0, no p-value)
+
+Unavailable
+  signed_token_agreement: [undefined] The two predictions share no gene symbol, so there is nothing to compare per gene. Not an agreement of 0: the metric has no denominator.
+  mean_absolute_rank_difference: [undefined] The two predictions share no gene symbol, so there is nothing to compare per gene. Not an agreement of 0: the metric has no denominator.
+  spearman_rank_correlation: [insufficient_data] A rank correlation needs at least two shared genes and there are 0. Undefined, not 0.
+  quantitative magnitude comparison: [not_licensed] Comparability of the decoded numbers is not documented. Unmet requirements: decoded values on both sides; same quantity; documented units; documented normalization; same baseline semantics.
+    - decoded values on both sides: at least one prediction records signed tokens only, so there is no magnitude to compare
+    - same quantity: decoded_values_representation: not recorded vs not recorded (unknown)
+    - documented units: The manifest schema has no units field. Two artifacts can both declare log2_fold_change while one is a ratio of normalized counts and the other of raw counts, and nothing recorded distinguishes them. Unsatisfiable until such a field exists; see the Phase 6D prerequisites.
+    - documented normalization: The manifest schema has no normalization field, so how each array was scaled is unrecorded on both sides. Unsatisfiable until such a field exists.
+    - same baseline semantics: baseline description: 'not recorded' vs 'not recorded' (unknown). Free text, so equality here is string equality, not established equivalence.
+  biological directional agreement: [not_licensed] Not licensed. Biological directional agreement requires each prediction's token semantics to have been independently established -- against held-out measurements or a validated decoder -- and Phase 6B recorded that as blocking: no additional genuine prediction may be activated before its token semantics have been independently established. A manifest asserting a direction reference is not evidence of one, and the committed reference prediction's own sign semantics remain qualified by the unresolved decoder direction caveat. Signed-token agreement is reported instead, and it is a string comparison.
+
+Limitations
+  - Prediction overlap is not experimental validation: nothing here was measured.
+  - Prediction overlap is not a causal mechanism: nothing was perturbed outside a prompt.
+  - Prediction overlap is not statistical significance: no null distribution was built and no p-value is computed.
+  - Prediction overlap is not therapeutic effectiveness.
+  - Every metric here describes two generated token lists. Agreement between them may reflect shared biology, shared training data, shared prompt structure or a shared gene-frequency prior, and this comparison cannot tell those apart.
+  - The manifest schema records no gene vocabulary, so a symbol absent from one prediction cannot be distinguished from a symbol that prediction could not emit. Every set metric below inherits that ambiguity.
+  - SYNTHETIC FIXTURE: at least one side is a labelled test fixture with invented numbers. This comparison is an engineering demonstration and is not evidence about any gene.

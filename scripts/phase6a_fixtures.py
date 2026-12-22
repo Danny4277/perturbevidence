@@ -650,6 +650,140 @@ def undeclared_representation(root: Path) -> Path:
     return _manifest(folder, data)
 
 
+def _comparison_fixture(
+    root: Path, name: str, pid: str, note: str, pairs, cell_line="K562"
+) -> Path:
+    """A signed-token-only fixture built for the Phase 6C comparison examples.
+
+    Token-only on purpose: the comparison metrics are computed from ranked signed tokens, and
+    a fixture with no decoded values cannot be mistaken for one whose magnitudes are
+    comparable. Symbols are free here because no gene array is written, which is what lets a
+    disjoint pair exist at all. Synthetic like everything else in this file.
+    """
+    folder = root / name
+    folder.mkdir(parents=True)
+    data = _base(pid, note)
+    data.update(
+        {
+            "perturbation": {"kind": "genetic", "type": "CRISPRi knockdown", "target": "MYC"},
+            "context": {
+                "cell_line": cell_line,
+                "dataset": "synthetic fixture dataset",
+                "control_cell_id": "0",
+                "organism": "human",
+                "notes": "",
+            },
+            "decoder": None,
+            "signed_tokens": _tokens(pairs),
+            "decoded_values_available": False,
+            "files": [],
+            "source": {"operator": "scripts/phase6a_fixtures.py"},
+            "metadata_not_recorded": ["baseline", "decoder"],
+        }
+    )
+    return _manifest(folder, data)
+
+
+#: The reference shape for the comparison examples: five signed tokens in a fixed order.
+COMPARE_BASE = (
+    ("HBZ", "up"),
+    ("HBG1", "up"),
+    ("GATA1", "up"),
+    ("WDR43", "down"),
+    ("NOP56", "down"),
+)
+
+
+def compare_base(root: Path) -> Path:
+    """The left-hand side of most comparison examples."""
+    return _comparison_fixture(
+        root,
+        "compare_base",
+        "fixture-compare-base",
+        "Invented tokens for a comparison example.",
+        COMPARE_BASE,
+    )
+
+
+def compare_identical(root: Path) -> Path:
+    """The same five tokens in the same order, in another artifact: an identical signature."""
+    return _comparison_fixture(
+        root,
+        "compare_identical",
+        "fixture-compare-identical",
+        "Invented: identical to compare_base, for the identical-signature example.",
+        COMPARE_BASE,
+    )
+
+
+def compare_partial_overlap(root: Path) -> Path:
+    """Three of five symbols shared, two of each unique, and the shared ones moved."""
+    return _comparison_fixture(
+        root,
+        "compare_partial_overlap",
+        "fixture-compare-partial",
+        "Invented: partial overlap with compare_base.",
+        (
+            ("GATA1", "up"),
+            ("HBZ", "up"),
+            ("TP53", "down"),
+            ("WDR43", "down"),
+            ("CDKN1A", "up"),
+        ),
+    )
+
+
+def compare_opposite_signs(root: Path) -> Path:
+    """The same five symbols in the same ranks with every sign flipped."""
+    return _comparison_fixture(
+        root,
+        "compare_opposite_signs",
+        "fixture-compare-opposite",
+        "Invented: compare_base with every token sign flipped.",
+        tuple((s, "down" if d == "up" else "up") for s, d in COMPARE_BASE),
+    )
+
+
+def compare_disjoint(root: Path) -> Path:
+    """No symbol in common with compare_base: an empty intersection."""
+    return _comparison_fixture(
+        root,
+        "compare_disjoint",
+        "fixture-compare-disjoint",
+        "Invented: shares no symbol with compare_base.",
+        (
+            ("MYB", "up"),
+            ("KLF1", "up"),
+            ("RUNX1", "down"),
+            ("SPI1", "down"),
+            ("CEBPA", "up"),
+        ),
+    )
+
+
+def compare_short(root: Path) -> Path:
+    """Three tokens against compare_base's five: unequal ranking lengths."""
+    return _comparison_fixture(
+        root,
+        "compare_short",
+        "fixture-compare-short",
+        "Invented: a three-token list, for the unequal-length example.",
+        (("HBZ", "up"), ("WDR43", "down"), ("MYB", "up")),
+    )
+
+
+def compare_other_cell_line(root: Path) -> Path:
+    """compare_base's tokens, recorded in another cell line."""
+    return _comparison_fixture(
+        root,
+        "compare_other_cell_line",
+        "fixture-compare-hepg2",
+        "Invented: compare_base's tokens recorded in HepG2.",
+        COMPARE_BASE,
+        cell_line="HepG2",
+    )
+
+
 BUILDERS = {
     "genetic_perturbation": genetic_perturbation,
     "lfc_perturbation": lfc_perturbation,
@@ -663,6 +797,13 @@ BUILDERS = {
     "drug_perturbation": drug_perturbation,
     "signed_tokens_only": signed_tokens_only,
     "other_cell_line_same_tokens": other_cell_line_same_tokens,
+    "compare_base": compare_base,
+    "compare_identical": compare_identical,
+    "compare_partial_overlap": compare_partial_overlap,
+    "compare_opposite_signs": compare_opposite_signs,
+    "compare_disjoint": compare_disjoint,
+    "compare_short": compare_short,
+    "compare_other_cell_line": compare_other_cell_line,
     "corrupted_checksum": corrupted_checksum,
     "incompatible_dimensions": incompatible_dimensions,
     "pickled_gene_array": pickled_gene_array,
@@ -677,6 +818,13 @@ VALID_FIXTURES = (
     "drug_perturbation",
     "signed_tokens_only",
     "other_cell_line_same_tokens",
+    "compare_base",
+    "compare_identical",
+    "compare_partial_overlap",
+    "compare_opposite_signs",
+    "compare_disjoint",
+    "compare_short",
+    "compare_other_cell_line",
 )
 #: Every artifact this module can build is a synthetic fixture. Stand-ins for a genuinely
 #: imported artifact -- valid and *not* marked synthetic -- are test infrastructure and live
