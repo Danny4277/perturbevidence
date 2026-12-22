@@ -122,3 +122,20 @@ protocol, and the limitations above are amended as follows.
   library; an invalid or repeated cut-off raises; a token list with a repeated symbol, a
   repeated rank, a rank below 1 or a non-token entry raises. An undefined metric still
   returns with its kind and reason, and the two remain distinct.
+
+### Second pass, 2026-12-21
+
+Recorded as protocol corrections C7–C10.
+
+* **An absent dataset is unknown even though a reader is shown "not recorded".** The comparison
+  reads the manifest's own value; the filled-in display string no longer makes two silences a
+  match. Two imported predictions that record no dataset therefore cannot reach the matched
+  class.
+* **A generation setting recorded with no value makes the whole configuration partial**, so two
+  partially unknown configurations cannot establish matched conditions.
+* **"Not applicable" requires a recorded kind that establishes it.** Under perturbation kind
+  `other` the drug concentration stays unknown rather than inapplicable. Only `genetic` rules a
+  concentration out.
+* **A token's direction and its symbol's type are validated**, so an unrecognised sign cannot
+  be silently counted as neither identical nor opposite, and a symbol that is not text cannot
+  silently fail to match. Both raise `ComparisonError` like every other invalid input.

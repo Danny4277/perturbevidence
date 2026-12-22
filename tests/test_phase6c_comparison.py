@@ -879,3 +879,131 @@ def test_invalid_input_and_an_undefined_metric_stay_distinct():
         token_metrics(tokens(("+A", 1), ("+A", 2)), ())
     # The empty-input case above is valid input, so it must not have raised.
     assert undefined.shared == ()
+
+
+# ------------------------------------------------- unknown imported metadata stays unknown
+
+
+def test_two_missing_datasets_do_not_establish_matched_conditions(tmp_path):
+    """A selection fills an absent dataset in with the words "not recorded" so a reader sees
+    something. Comparing those two filled-in strings turned two silences into a match."""
+    left, right = _pair(tmp_path, "signed_tokens_only", "signed_tokens_only_twin")
+    assert left.manifest.context.dataset is None
+    assert right.manifest.context.dataset is None
+    assert left.context.dataset == NOT_RECORDED, "the display value is still filled in"
+    fields = {f.field_name: f for f in compare_fields(left, right)}
+    dataset = fields["dataset"]
+    assert dataset.left_establishment == "not_recorded"
+    assert dataset.status == "unknown"
+    result = compare_selections(left, right)
+    assert result.classification == "descriptive_only"
+    assert "dataset" in result.classification_reason
+
+
+def test_a_recorded_dataset_is_unaffected():
+    """The correction must not make a dataset that *is* recorded look unknown."""
+    dataset = comparability_fields(select_prediction())["dataset"]
+    assert dataset.establishment == "recorded"
+    assert "controls_sample.json" in dataset.value
+
+
+def test_two_partial_generation_configurations_do_not_establish_matched_conditions(tmp_path):
+    """``temperature: null`` beside ``do_sample: false``: the key is recorded and the value
+    is not, so the set is partially unknown however it serialises."""
+    left, right = _pair(tmp_path, "partial_generation_settings", "partial_generation_settings_twin")
+    fields = {f.field_name: f for f in compare_fields(left, right)}
+    settings = fields["generation_settings"]
+    assert settings.left == settings.right, "the two serialise identically"
+    assert settings.left_establishment == "partial"
+    assert "temperature" in settings.note
+    assert settings.status == "unknown"
+    assert "not established well enough to call it a match" in settings.note
+    result = compare_selections(left, right)
+    assert result.classification == "descriptive_only"
+    assert "generation_settings" in result.classification_reason
+
+
+def test_fully_recorded_generation_settings_still_match(tmp_path):
+    """The partial rule is about missing values, not about the field as a whole."""
+    left, right = _pair(tmp_path, "drug_perturbation", "drug_perturbation_twin")
+    settings = {f.field_name: f for f in compare_fields(left, right)}["generation_settings"]
+    assert settings.left_establishment == "recorded"
+    assert settings.status == "match"
+
+
+def test_an_empty_generation_configuration_is_unrecorded():
+    from src.pipelines.prediction_comparison import _generation_settings
+
+    assert _generation_settings({}).establishment == "not_recorded"
+    assert _generation_settings(None).establishment == "not_recorded"
+    assert _generation_settings({"k": ""}).establishment == "partial"
+
+
+def test_an_unspecified_perturbation_kind_leaves_the_concentration_unknown(tmp_path):
+    """``other`` names no mechanism: it establishes neither that a concentration exists nor
+    that none does. Calling it inapplicable would be a conclusion from no evidence."""
+    left, right = _pair(tmp_path, "other_kind_perturbation", "other_kind_perturbation")
+    fields = {f.field_name: f for f in compare_fields(left, right)}
+    concentration = fields["drug_concentration"]
+    assert concentration.left == NOT_RECORDED
+    assert concentration.left_establishment == "not_recorded"
+    assert concentration.status == "unknown"
+    assert "names no mechanism" in concentration.note
+    assert compare_selections(left, right).classification == "descriptive_only"
+
+
+def test_a_genetic_kind_still_establishes_inapplicability(tmp_path):
+    """Only an unspecified kind is unknown; a recorded genetic kind still settles it."""
+    left, right = _pair(tmp_path, "compare_base", "compare_identical")
+    concentration = {f.field_name: f for f in compare_fields(left, right)}["drug_concentration"]
+    assert concentration.left == NOT_APPLICABLE
+    assert concentration.left_establishment == "not_applicable"
+    assert concentration.status == "match"
+
+
+# ------------------------------------------------- signed-token input validation
+
+
+@pytest.mark.parametrize("direction", ["sideways", "UP", "", None, 1])
+def test_a_direction_other_than_up_or_down_is_refused(direction):
+    """Through the metric function directly. An unrecognised sign would be counted as
+    neither identical nor opposite, and the two counts would quietly stop adding up."""
+    bad = (RankedToken("A", direction, 1),)
+    with pytest.raises(ComparisonError, match="'up' or 'down'"):
+        token_metrics(bad, RIGHT)
+    with pytest.raises(ComparisonError, match="'up' or 'down'"):
+        token_metrics(RIGHT, bad)
+
+
+@pytest.mark.parametrize("symbol", [7, None, ("A",), 3.5])
+def test_a_symbol_that_is_not_text_is_refused(symbol):
+    """A number compared against gene symbols would silently never match."""
+    bad = (RankedToken(symbol, "up", 1),)
+    with pytest.raises(ComparisonError, match="not text"):
+        token_metrics(bad, RIGHT)
+    with pytest.raises(ComparisonError, match="not text"):
+        token_metrics(RIGHT, bad)
+
+
+def test_every_malformed_token_raises_the_same_error_type(tmp_path):
+    """One exception type for invalid input, whatever is wrong with it, so a caller can tell
+    a refusal from an unavailable metric without inspecting the message."""
+    malformed = [
+        (RankedToken("A", "up", 1), RankedToken("A", "down", 2)),
+        (RankedToken("A", "up", 1), RankedToken("B", "up", 1)),
+        (RankedToken("A", "up", 0),),
+        (RankedToken("A", "sideways", 1),),
+        (RankedToken(7, "up", 1),),
+        (RankedToken("   ", "up", 1),),
+        ({"symbol": "A"},),
+    ]
+    for tokens_in in malformed:
+        with pytest.raises(ComparisonError):
+            token_metrics(tokens_in, RIGHT)
+
+
+def test_a_valid_direction_pair_still_computes():
+    """The validation must not reject the ordinary case."""
+    metrics = token_metrics(tokens(("+A", 1), ("-B", 2)), tokens(("-A", 1), ("-B", 2)))
+    assert metrics.identical_signs == 1
+    assert metrics.opposite_signs == 1

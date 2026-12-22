@@ -186,6 +186,18 @@ def _checked_tokens(tokens, side: str) -> tuple[RankedToken, ...]:
             raise ComparisonError(
                 f"the {side} token list contains {type(token).__name__}, not a RankedToken"
             )
+        if not isinstance(token.symbol, str):
+            raise ComparisonError(
+                f"the {side} token list contains the symbol {token.symbol!r}, which is "
+                f"{type(token.symbol).__name__} and not text; a gene symbol is a string, and "
+                "comparing one to a number would silently never match"
+            )
+        if token.direction not in ("up", "down"):
+            raise ComparisonError(
+                f"the {side} token list gives {token.symbol} the direction "
+                f"{token.direction!r}; a signed token is 'up' or 'down', and anything else "
+                "would be counted as neither identical nor opposite without saying so"
+            )
         if isinstance(token.rank, bool) or not isinstance(token.rank, int):
             raise ComparisonError(
                 f"the {side} token list gives {token.symbol} the rank {token.rank!r}, which "
@@ -196,7 +208,7 @@ def _checked_tokens(tokens, side: str) -> tuple[RankedToken, ...]:
                 f"the {side} token list gives {token.symbol} rank {token.rank}; ranks are "
                 "1-based positions"
             )
-        if not token.symbol or not token.symbol.strip():
+        if not token.symbol.strip():
             raise ComparisonError(f"the {side} token list contains a blank symbol")
     symbols = [t.symbol for t in tokens]
     if len(set(symbols)) != len(symbols):
@@ -606,7 +618,7 @@ def _recorded(value) -> RecordedValue:
 
 
 def _amount(
-    value: float | None, units: str | None, *, applicable: bool, kind_note: str = ""
+    value: float | None, units: str | None, *, applicable: bool | None, kind_note: str = ""
 ) -> RecordedValue:
     """A dose or a duration, compared as the number and unit that were recorded.
 
@@ -614,8 +626,17 @@ def _amount(
     figure are two different concentrations, and a display format that rounds them together
     would make them match. The unit travels with the number, so 1 uM and 1 nM never compare
     equal, and a number with no unit cannot establish a match at all.
+
+    ``applicable`` is three-valued. ``True`` means the quantity applies and an absent value is
+    unrecorded; ``False`` means the recorded kind establishes that none applies; ``None``
+    means the recorded kind settles nothing, so the field stays unknown rather than being
+    declared inapplicable on no evidence.
     """
     if value is None:
+        if applicable is None:
+            # The recorded kind does not settle whether the quantity applies, so neither
+            # "not recorded" nor "not applicable" is established. Unknown is the honest one.
+            return RecordedValue(NOT_RECORDED, "not_recorded", kind_note)
         if applicable:
             return RecordedValue(NOT_RECORDED, "not_recorded", kind_note)
         return RecordedValue(NOT_APPLICABLE, "not_applicable", kind_note)
@@ -723,6 +744,48 @@ def _reference_fields(selection: PredictionSelection) -> dict[str, RecordedValue
     return fields
 
 
+def _generation_settings(settings: dict | None) -> RecordedValue:
+    """Recorded generation settings, with explicitly missing values kept visible.
+
+    A manifest may record a setting whose value is null -- ``temperature: null`` beside
+    ``do_sample: false``, say. The key is present and the value is not, so the set is
+    partially unknown: serialising it into one string and calling the whole thing recorded
+    would let two partially unknown configurations establish matched conditions.
+    """
+    if not settings:
+        return RecordedValue(NOT_RECORDED, "not_recorded")
+    missing = sorted(
+        key
+        for key, value in settings.items()
+        if value is None or (isinstance(value, str) and not value.strip())
+    )
+    text = json.dumps(settings, sort_keys=True)
+    if missing:
+        return RecordedValue(
+            text,
+            "partial",
+            "These settings are recorded with no value: "
+            + ", ".join(missing)
+            + ". A partially unknown configuration cannot establish that two runs were "
+            "generated the same way.",
+        )
+    return RecordedValue(text)
+
+
+#: Whether a drug concentration applies, by recorded perturbation kind. ``other`` is absent
+#: on purpose: it names no mechanism, so it establishes neither that a concentration exists
+#: nor that none does, and ``_amount`` leaves such a field unknown.
+CONCENTRATION_APPLIES: dict[str, bool] = {"chemical": True, "genetic": False}
+
+CONCENTRATION_NOTES = {
+    "genetic": "A genetic perturbation has no drug concentration; the recorded perturbation "
+    "kind says so.",
+    "other": "The recorded perturbation kind is 'other', which names no mechanism, so "
+    "nothing establishes whether a drug concentration applies here. Unknown, rather than "
+    "inapplicable on no evidence.",
+}
+
+
 def comparability_fields(selection: PredictionSelection) -> dict[str, RecordedValue]:
     """Every field the protocol compares, read from what the selection actually records.
 
@@ -738,11 +801,13 @@ def comparability_fields(selection: PredictionSelection) -> dict[str, RecordedVa
     decoder = m.decoder if m else None
     context = selection.context
     kind = pert.kind if pert else "genetic"
-    chemical = kind == "chemical"
     fields = {
         "organism": _recorded(bio.organism if bio else None),
         "cell_line": _recorded(context.cell_line),
-        "dataset": _recorded(context.dataset),
+        # The manifest's own value, not the display context's: a selection fills an absent
+        # dataset in with the words "not recorded" so a reader sees something, and comparing
+        # those two filled-in strings would turn two silences into a match.
+        "dataset": _recorded(bio.dataset if m else context.dataset),
         "control_cell": _recorded(bio.control_cell_id if bio else None),
         "perturbation_kind": _recorded(kind),
         "perturbation_type": _recorded(context.perturbation_type),
@@ -753,13 +818,8 @@ def comparability_fields(selection: PredictionSelection) -> dict[str, RecordedVa
         "drug_concentration": _amount(
             pert.drug_concentration if pert else None,
             pert.drug_concentration_units if pert else None,
-            applicable=chemical,
-            kind_note=(
-                ""
-                if chemical
-                else f"A {kind} perturbation has no drug concentration; the recorded "
-                "perturbation kind says so."
-            ),
+            applicable=CONCENTRATION_APPLIES.get(kind),
+            kind_note=CONCENTRATION_NOTES.get(kind, "").format(kind=kind),
         ),
         "exposure_duration": _amount(
             pert.exposure_duration if pert else None,
@@ -767,7 +827,7 @@ def comparability_fields(selection: PredictionSelection) -> dict[str, RecordedVa
             applicable=True,
             kind_note=(
                 ""
-                if chemical
+                if kind == "chemical"
                 else f"A {kind} perturbation also has a duration between perturbation and "
                 "readout; this prediction records none, which is not the same as there being "
                 "none."
@@ -776,11 +836,7 @@ def comparability_fields(selection: PredictionSelection) -> dict[str, RecordedVa
         "model_name": _recorded(m.model.name if m else selection.provenance.model_id),
         "model_revision": _recorded(m.model.revision if m else None),
         "decoding": _recorded(m.model.decoding if m else selection.provenance.decoding),
-        "generation_settings": (
-            _recorded(json.dumps(m.model.generation_settings, sort_keys=True))
-            if m and m.model.generation_settings
-            else _recorded(None)
-        ),
+        "generation_settings": _generation_settings(m.model.generation_settings if m else None),
         "gene_vocabulary": RecordedValue(NOT_RECORDED, "not_recorded"),
         "decoded_values_representation": _recorded(
             m.decoded_values_representation

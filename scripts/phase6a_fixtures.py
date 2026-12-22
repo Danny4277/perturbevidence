@@ -665,6 +665,88 @@ def drug_near_duplicate_dose(root: Path) -> Path:
     return _manifest(folder, data)
 
 
+def signed_tokens_only_twin(root: Path) -> Path:
+    """``signed_tokens_only`` again, with a different id and its tokens reordered.
+
+    Neither records a dataset, so the pair is what two silences look like. A selection fills
+    an absent dataset in with the words "not recorded" for a reader; comparing those two
+    filled-in strings would turn the silence into a match.
+    """
+    folder = signed_tokens_only(root / "tokens_only_twin")
+    data = json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
+    data["prediction_id"] = "fixture-tokens-only-twin"
+    data["synthetic_note"] = "Invented signed-token-only prediction; a twin of the first."
+    data["signed_tokens"] = _tokens([("HBZ", "up"), ("HBG1", "up"), ("RPL5", "down")])
+    return _manifest(folder, data)
+
+
+def partial_generation_settings(root: Path) -> Path:
+    """A chemical perturbation recording a generation setting with no value.
+
+    ``temperature: null`` beside ``do_sample: false``: the key is there and the value is not.
+    Serialising the whole set into one string and calling it recorded would let two such
+    configurations establish matched conditions.
+    """
+    folder = drug_perturbation(root / "partial_generation")
+    data = json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
+    data["prediction_id"] = "fixture-partial-generation"
+    data["synthetic_note"] = "Invented exposure with a partially recorded generation config."
+    data["model"]["generation_settings"] = {
+        "max_new_tokens": 50,
+        "do_sample": False,
+        "temperature": None,
+    }
+    return _manifest(folder, data)
+
+
+def partial_generation_settings_twin(root: Path) -> Path:
+    """``partial_generation_settings`` again, so a pair of them can be compared."""
+    folder = partial_generation_settings(root / "partial_generation_twin")
+    data = json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
+    data["prediction_id"] = "fixture-partial-generation-twin"
+    data["synthetic_note"] = "Invented; a twin of the partially recorded generation config."
+    data["signed_tokens"] = _tokens(
+        [("CDKN1A", "up"), ("TP53", "up"), ("NOP56", "down"), ("WDR43", "down")]
+    )
+    return _manifest(folder, data)
+
+
+def other_kind_perturbation(root: Path) -> Path:
+    """A perturbation recorded as ``other``: a kind that names no mechanism.
+
+    It establishes neither that a drug concentration applies nor that none does, so the
+    comparison leaves that field unknown rather than declaring it inapplicable.
+    """
+    folder = root / "other_kind_perturbation"
+    folder.mkdir(parents=True)
+    data = _base("fixture-other-kind", "Invented perturbation of an unspecified kind.")
+    data.update(
+        {
+            "perturbation": {
+                "kind": "other",
+                "type": "unspecified perturbation",
+                "target": "MYC",
+            },
+            "context": {
+                "cell_line": "K562",
+                "dataset": "synthetic fixture dataset",
+                "control_cell_id": "0",
+                "organism": "human",
+                "notes": "Invented; the recorded kind names no mechanism.",
+            },
+            "decoder": None,
+            "signed_tokens": _tokens(
+                [("GATA1", "up"), ("HBZ", "up"), ("WDR43", "down"), ("NOP56", "down")]
+            ),
+            "decoded_values_available": False,
+            "files": [],
+            "source": {"operator": "scripts/phase6a_fixtures.py"},
+            "metadata_not_recorded": ["baseline", "decoder"],
+        }
+    )
+    return _manifest(folder, data)
+
+
 def drug_perturbation_twin(root: Path) -> Path:
     """``drug_perturbation`` again, with a different id and one token moved.
 
@@ -859,6 +941,10 @@ BUILDERS = {
     "compare_other_cell_line": compare_other_cell_line,
     "drug_near_duplicate_dose": drug_near_duplicate_dose,
     "drug_perturbation_twin": drug_perturbation_twin,
+    "signed_tokens_only_twin": signed_tokens_only_twin,
+    "partial_generation_settings": partial_generation_settings,
+    "partial_generation_settings_twin": partial_generation_settings_twin,
+    "other_kind_perturbation": other_kind_perturbation,
     "other_decoder_identity": other_decoder_identity,
     "corrupted_checksum": corrupted_checksum,
     "incompatible_dimensions": incompatible_dimensions,
@@ -883,6 +969,10 @@ VALID_FIXTURES = (
     "compare_other_cell_line",
     "drug_near_duplicate_dose",
     "drug_perturbation_twin",
+    "signed_tokens_only_twin",
+    "partial_generation_settings",
+    "partial_generation_settings_twin",
+    "other_kind_perturbation",
     "other_decoder_identity",
 )
 #: Every artifact this module can build is a synthetic fixture. Stand-ins for a genuinely

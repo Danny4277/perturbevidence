@@ -14,12 +14,12 @@ Comparison (prediction-comparison-v2), protocol docs/phase6c/comparison-protocol
          SYNTHETIC — CRISPRa activation of GATA1, HUDEP-2
 
   class: cross_context
-         Recorded conditions differ in: cell_line, dataset, control_cell, perturbation_type, perturbation_target; and are unknown in: organism, exposure_duration. 7 fields in the list are unmatched, so no difference between the lists can be attributed to any single one of them.
+         Recorded conditions differ in: cell_line, control_cell, perturbation_type, perturbation_target; and are unknown in: organism, dataset, exposure_duration. 7 fields in the list are unmatched, so no difference between the lists can be attributed to any single one of them.
 
 Recorded conditions
   ? organism: human  |  not recorded   [recorded | not_recorded]
   ≠ cell_line: K562  |  HUDEP-2
-  ≠ dataset: synthetic fixture dataset  |  not recorded
+  ? dataset: synthetic fixture dataset  |  not recorded   [recorded | not_recorded]
   ≠ control_cell: 0  |  3
   = perturbation_kind: genetic  |  genetic
   ≠ perturbation_type: CRISPRi knockdown  |  CRISPRa activation

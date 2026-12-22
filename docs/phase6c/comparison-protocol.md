@@ -294,3 +294,44 @@ library and not only in the CLI, an invalid or repeated cut-off raises instead o
 dropped, and a token list with a repeated symbol, a repeated rank, a rank below 1 or a
 non-token entry raises instead of being silently collapsed in a dictionary. An unavailable
 metric still returns, with its kind and reason; the two are never conflated.
+
+## Correction, 2026-12-21 (second pass)
+
+A regression pass over the corrections above found three places where metadata nobody recorded
+could still establish a match, and two gaps in input validation. The protocol text above is
+unchanged; these govern where they conflict with it.
+
+### C7. An absent dataset is unknown, whatever a reader is shown
+
+§4 required missing metadata to stay unknown, and the implementation read the dataset from the
+*selection's* experimental context rather than from the manifest. A selection fills an absent
+dataset in with the words "not recorded" so a reader sees something in the interface; comparing
+those two filled-in strings made two silences a match. The comparison now reads the manifest's
+own value, which is absent when nothing was recorded. A dataset that *is* recorded is
+unaffected.
+
+### C8. A setting recorded with no value makes the set partial
+
+A manifest may record a generation setting whose value is null — `temperature: null` beside
+`do_sample: false`. The key is present and the value is not, so the configuration is partially
+unknown. Serialising the whole set into one string and calling it `recorded` let two such
+configurations establish matched conditions. Generation settings now report `partial` when any
+recorded value is missing, naming which, and a partial value cannot establish a match. A fully
+recorded set still matches.
+
+### C9. "Not applicable" needs a recorded kind that establishes it
+
+C2 made an absent drug concentration inapplicable whenever the perturbation was not chemical.
+That is right for `genetic`, where the recorded kind rules a concentration out, and wrong for
+`other`, which names no mechanism: it establishes neither that a concentration exists nor that
+none does. A concentration is now inapplicable only where the recorded kind settles it; under
+`other` the field stays unknown, so two such predictions cannot reach the matched class on it.
+
+### C10. Signed-token validation covers the sign and the symbol's type
+
+C6 refused malformed ranks and duplicate symbols but accepted any `direction` and any `symbol`.
+A direction outside `up`/`down` would be counted as neither identical nor opposite, so the two
+counts would quietly stop adding up to the shared total; a symbol that is not text would be
+compared against gene symbols and silently never match. Both are now refused through
+`ComparisonError`, like every other invalid input, at the metric function itself and not only
+through a selection.

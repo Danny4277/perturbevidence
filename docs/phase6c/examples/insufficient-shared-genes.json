@@ -218,7 +218,7 @@
       },
       "dataset": {
         "value": "not recorded",
-        "establishment": "recorded",
+        "establishment": "not_recorded",
         "note": ""
       },
       "control_cell": {
@@ -303,7 +303,7 @@
   },
   "classification": {
     "class": "cross_context",
-    "reason": "Recorded conditions differ in: cell_line, dataset, control_cell, perturbation_type, perturbation_target; and are unknown in: organism, exposure_duration. 7 fields in the list are unmatched, so no difference between the lists can be attributed to any single one of them."
+    "reason": "Recorded conditions differ in: cell_line, control_cell, perturbation_type, perturbation_target; and are unknown in: organism, dataset, exposure_duration. 7 fields in the list are unmatched, so no difference between the lists can be attributed to any single one of them."
   },
   "context_differences": [
     {
@@ -329,8 +329,8 @@
       "left": "synthetic fixture dataset",
       "right": "not recorded",
       "left_establishment": "recorded",
-      "right_establishment": "recorded",
-      "status": "differ",
+      "right_establishment": "not_recorded",
+      "status": "unknown",
       "note": ""
     },
     {
