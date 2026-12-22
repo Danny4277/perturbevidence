@@ -62,14 +62,19 @@ a file, not metadata. The protocol anticipates this: panel size is "a dataset-le
 condition, never a coverage measurement" (§1), and prediction-specific coverage is the §4 mapping
 rate.
 
-**The complication is new.** The technical report states the model and decoder operate over
-**19,881** canonical HGNC protein-coding symbols and that profiles are assembled "across all
-𝐺 = 19,881 genes" (§M.1.3, §M.2.2), while the shipped `k562` decoder's gene order holds **18,238**.
-Both are first-party facts and they do not reconcile
+**One thing this phase adds, and one it deliberately does not.** The technical report gives the
+generative gene vocabulary as **19,881** canonical HGNC protein-coding tokens (§M.1.1, §M.2.2),
+while the shipped `k562` decoder's gene order holds **18,238** checksum-verified symbols. Both
+numbers are established, and **the relationship between them is unresolved**: no primary
+documentation states that the same gene space is required for both, and there is documentary reason
+to think it need not be — decoders are trained per dataset and per cell line, and the model card
+tells callers to discard tokens outside their own dataset's gene list
 ([cellgemma-documentation-audit.md](cellgemma-documentation-audit.md) question 8). The protocol's
 operative denominator is the committed 18,238-symbol order and stays so; what this phase adds is
-that a count against it cannot be reported as a count against the model's 19,881-token vocabulary,
-and the 1,643-symbol difference is unexplained.
+only that a count against it must not be reported as a count against the model's 19,881-token
+vocabulary. **No decoder defect is inferred, and no missing-gene count is derived from the
+difference in cardinality** — without the vocabulary's membership there is no set difference to
+take.
 
 ### 1.4 Evidence needed to establish training independence
 
@@ -119,7 +124,7 @@ resolvable for the prediction it would be compared against, unless the maintaine
 | 6 Published normalization | Usually | — |
 | 7 Ensembl identifiers | **No** | A file-level property |
 | 8 Open licence | Yes | — |
-| 10,000-gene floor against the decoder order | **No**, needs the feature list | Plus the unexplained 19,881 vs 18,238 discrepancy |
+| 10,000-gene floor against the decoder order | **No**, needs the feature list | Plus the unresolved relationship between the 19,881-token vocabulary and the 18,238-symbol decoder order |
 | Knockdown efficiency | Sometimes | Often only as a guide-abundance proxy |
 | ≥ 30 cells per aggregate | Rarely as documented | Usually a file-level property |
 
@@ -130,29 +135,45 @@ be kept apart.
 
 ## 2. Execution feasibility and cost
 
-**No acquisition plan is proposed, because no plausible candidate was identified.** Class A is
-empty. The authorization's instruction not to force a minimum number of qualifying candidates
-applies, and the correct deliverable is this statement rather than a plan for a dataset that does
-not qualify.
+**No acquisition plan is proposed, and none is contingently sketched, because no plausible candidate
+remains.** The qualifying set is empty and so is Class B: the one candidate that held that place,
+GSE339461, was screened to completion from its primary publication and GEO metadata and is **Class
+D** on frozen criteria 5 and 5b (no documented biological replicate — its replication is at guide
+level, "4 different independent gRNA" — and no documented count of fifty or more targeting
+perturbations). The authorization's instruction not to force a minimum number of qualifying
+candidates applies, and the correct deliverable is this statement rather than a plan for a dataset
+that does not qualify.
 
-For completeness, the one **Class B** candidate's contingent plan — which is **not** a request for
-authorization to acquire anything, and which would only become one if the three questions in
-[training-independence-audit.md](training-independence-audit.md) were answered favourably first:
+Two things worth keeping for whenever a candidate does appear:
 
-| Item | Value |
-|---|---|
-| Source and accession | NCBI GEO **GSE339461** (series), PubMed 42854686 |
-| Required files | The series' processed supplementary matrices (GEO lists CSV and RDS types); sizes **not stated in the catalogue metadata** and therefore unknown |
-| Access and licensing | Public GEO series; no licence statement captured from metadata, so licence is **unknown** and would have to be recorded before use (criterion 8) |
-| Compute | CPU only. The workload is a sign comparison over at most tens of thousands of genes against a stored prediction: single-core minutes, well under 8 GB of memory. **No GPU or TPU is required or requested**, consistent with the Phase 6D.1 execution proposal |
-| Storage | Unknown until the file list is known; would be kept outside this repository, as Phase 3 did |
-| External expenditure | **$0.** GEO downloads are free |
-| Remaining scientific blockers, even if it qualified | MYC presence unconfirmed; replicate structure likely fails criterion 5; independence unresolved; **E2 stays blocked** on the decoder's output scale, which is supported but not documented; the generative vocabulary's membership is still unknown, so absence remains uninterpretable; the ±1-versus-1/0 conflict in the two first-party descriptions of the decoder's direction feature is unresolved |
-| What a resulting evaluation could legitimately establish | At most **external proxy agreement** on signed direction for whichever genes were jointly scored — never decoder validation, never biological reproducibility across experiments, and nothing at all unless criteria 1 and 5 are satisfied first |
+* **The acquisition profile would be modest.** The workload the frozen protocol describes is a sign
+  comparison over at most tens of thousands of genes against a stored prediction: **CPU only**,
+  single-core minutes, well under 8 GB of memory, **no GPU or TPU**, and **$0** from any public
+  repository. Storage would be whatever one pseudobulk or aggregated file costs, kept outside this
+  repository as Phase 3 did.
+* **The scientific blockers would survive acquisition.** Even a qualifying dataset would leave E2
+  blocked — the decoder's output scale is supported, not documented — the generative vocabulary's
+  membership unknown, so absence remains uninterpretable, the ±1-versus-1/0 conflict in the two
+  first-party descriptions of the decoder's direction feature unresolved, and E1 at **external proxy
+  agreement**. The most such an evaluation could establish is proxy agreement on signed direction
+  for the jointly scored, non-abstaining genes.
 
 **Total external expenditure for Phase 6D.2A as executed: $0.** Seven GEO queries, four Europe PMC
 queries, one BioStudies query, one CELLxGENE collection listing, one Zenodo query, two figshare
-record reads and six public documents, all free and unauthenticated.
+record reads, three GEO SOFT metadata records, six public first-party documents and one preprint
+full text — all free, unauthenticated and read-only. No dataset file, expression matrix,
+supplementary data table, model file or decoder file was downloaded.
+
+### A note on what cannot be deferred
+
+Several rows in the table above are properties a file would settle, not a catalogue. That is a real
+limitation, and it is **not** a licence to screen on partial information and leave the rest to §10.
+Frozen §10.1 decides screening *before a file is opened as evidence*, and §1 routes to §10's
+inconclusive branch only a shortfall the data later reveals — fewer cells surviving published
+filters, a replicate whose targeting conditions turn out too few, a mapping rate below §4's floor.
+**A criterion the documentation never states is a screening failure, not an analysis-time finding.**
+GSE339461 is the worked example: its replicate structure is not "to be checked when the file is
+opened", it is absent from the documentation, and that absence decides criterion 5 at screening.
 
 ## 3. The recommended next decision
 
@@ -166,9 +187,9 @@ Three options, stated plainly, with the one this evidence supports marked.
    sent). It needs no data and could resolve, in one exchange, whether MYC was held out and what
    the decoder's units are — the two unknowns that block the most. It is cheap, it is the only
    route to the split membership, and it is Daniel's to send or not.
-3. **Finish screening the one Class B candidate** by reading GSE339461's publication methods and
-   supplementary tables — metadata and publication reading only, no download. This would most
-   likely end in a documented rejection on criterion 5, which is still worth having written down.
+3. ~~Finish screening the one Class B candidate.~~ **Done.** GSE339461 was screened to completion
+   from its primary publication, preprint and GEO metadata, and is Class D on criteria 5 and 5b. No
+   candidate remains to screen.
 
 What this phase does **not** support is acquiring any dataset, running any evaluation, or treating
 the newly documented units and normalization as grounds for calling E1 anything stronger than

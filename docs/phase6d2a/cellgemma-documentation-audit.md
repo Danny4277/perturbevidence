@@ -134,34 +134,55 @@ reliable**, and TR reports no accuracy-versus-depth analysis. This project's own
 decoded signs collapse in the lower half of a full-length list — has no documentary counterpart in
 either direction.
 
-### 8. Decoder gene order versus generative gene vocabulary — **conflicting evidence**
+### 8. Decoder gene order versus generative gene vocabulary — **unresolved**
 
 TR is unambiguous about the generative side: the tokenizer extends the base vocabulary with
 **19,881** dedicated protein-coding gene tokens (§M.1.1, §M.1.2, §M.2.2, and the overlap analysis
 in §M.2.3 which calls them "the 19,881 gene tokens"), each gene one token, randomly initialized at
-the start of CellGemma training. TR §M.1.3 further says continuous profiles are assembled "across
-all 𝐺 = 19,881 genes". MC rounds this to "20K human protein-coding gene symbols" with a total
-vocabulary of 282K, and adds that "genes outside the extended vocabulary are tokenized using the
-base Gemma 4 tokenizer" and that callers should "discard tokens that aren't in the gene list for
-your dataset" — which implies, without saying, that a dataset's gene list and the emittable
-vocabulary are different sets.
+the start of CellGemma training. MC rounds this to "20K human protein-coding gene symbols" with a
+total vocabulary of 282K, and adds that "genes outside the extended vocabulary are tokenized using
+the base Gemma 4 tokenizer" and that callers should "discard tokens that aren't in the gene list
+for your dataset" — a sentence that presupposes a dataset's gene list and the emittable vocabulary
+are **not** required to be the same set.
 
-**The conflict is with this repository's own committed artifact.** `benchmarks/gpu_reference/genes.npy`,
-checksum-verified at sha256 `c88e6495…`, is the `k562` decoder gene order and holds **18,238**
-unique symbols, index-aligned with the 18,238-entry baseline vector. The number 18,238 appears
-**nowhere** in MC, TR, DOC, BLOG or DM, and TR's statement that profiles span all 19,881 genes
-cannot be reconciled with a shipped 18,238-entry decoder output space without information no source
-provides. So:
+**This repository's own committed artifact is a different number.**
+`benchmarks/gpu_reference/genes.npy`, checksum-verified at sha256 `c88e6495…`, is the `k562`
+decoder gene order and holds **18,238** unique symbols, index-aligned with the 18,238-entry baseline
+vector. The number 18,238 appears nowhere in MC, TR, DOC, BLOG or DM.
 
-* the **size** of the generative gene vocabulary is now **explicitly documented** (19,881);
-* its **membership** is still **unknown** — no source enumerates it, and no mapping from decoder
-  index space to token space is published;
-* the **relationship** between the 19,881-token vocabulary and the shipped 18,238-symbol `k562`
-  decoder order is **conflicting evidence**, not a resolved subset relation.
+**What follows, and what does not.**
+
+| | |
+|---|---|
+| The **size** of the generative gene vocabulary | **explicitly documented** — 19,881 |
+| Its **membership** | **unknown** — no source enumerates it |
+| The **size** of the shipped `k562` decoder's output space | **established in this repository** — 18,238, checksum-verified |
+| Its **membership** | **enumerated and committed** — `genes.npy` |
+| The **relationship between the two** | **unresolved** |
+
+The relationship is recorded as **unresolved, not as a discrepancy to be explained and not as a
+defect.** No primary documentation states that the decoder's output space and the generative
+vocabulary are required to be the same gene space, and there is positive documentary reason to
+think they need not be: TR §M.1.3 says a decoder is trained independently per dataset (and per cell
+line within the Nadig & Replogle screens) precisely because baseline distributions and depth targets
+differ, and MC instructs callers to discard tokens outside *their dataset's* gene list. A
+per-dataset decoder fitted over the genes that dataset measures is a coherent design in which 18,238
+and 19,881 are both correct and simply count different things.
+
+TR §M.1.3's sentence that continuous profiles are assembled "across all 𝐺 = 19,881 genes" is
+written about the method as described, and this audit does **not** read it as a specification the
+shipped `k562` decoder must meet.
+
+**Specifically, nothing here supports an exact missing-gene count.** The difference of 1,643 between
+the two cardinalities is **not** a list of absent genes: without the generative vocabulary's
+membership, set difference cannot be computed, and two sets of different size need not nest at all.
+No claim about which genes the model can or cannot emit is made anywhere in this phase's documents
+on the strength of the cardinalities.
 
 The frozen protocol's distinction between A (decoder output gene order), B (generative vocabulary)
-and C (observed prediction list) therefore stands, and the interpretation of a gene's **absence**
-from a prediction remains blocked: knowing that B has 19,881 members does not say which they are.
+and C (observed prediction list) therefore stands exactly as written, and the interpretation of a
+gene's **absence** from a prediction remains blocked: knowing that B has 19,881 members does not say
+which they are, and does not establish that B and A are the same space.
 
 ### 9. Published training-data provenance — **explicitly documented**, and broader than the fine-tuning list
 
@@ -219,22 +240,37 @@ would require reading those benchmarks' own split files, which is not authorized
 ## What this phase resolved, against the Phase 6D.1 blocking conditions
 
 The frozen protocol is **not modified** by this audit, and nothing here is an amendment to it. This
-table records what the documentary record now shows, so that a future authorized amendment has the
+section records what the documentary record now shows, so a future authorized amendment has the
 evidence in front of it.
+
+### The §0.2 compatibility conditions, one at a time
+
+An earlier draft of this phase said that "three of protocol §0.2's four conditions are resolved".
+**That statement was too coarse and is withdrawn.** §0.2 asks what would have to be recorded before
+E1 could be called validation of the model-defined direction rather than external proxy agreement,
+and the answer differs by *which* question is asked. Six separable things are involved, and they do
+not have the same status:
+
+| # | The thing | Status | Evidence, or what is missing |
+|---|---|---|---|
+| 1 | **Documented training preprocessing** | **Explicitly documented** | Pseudobulk by balanced k-means in PCA space, scale total counts to a dataset-specific target library size, natural log(1+x); for the Nadig & Replogle family, k = 3 and S = 12,142 (TR §M.2.2, Table M.4) |
+| 2 | **The released decoder's input and output units** | **Supported, not documented** | No source states the units of `x_base` fed to the shipped decoder or of the `δ̂_res` it returns. TR §M.1.3 says only "continuous". That they are condition 1's units is the obvious reading of a decoder trained on condition 1's targets, and it is an inference |
+| 3 | **A mapping from a candidate dataset's normalization onto that scale** | **Unknown, and unknowable in general** | This is not a property of the model at all: it is per-candidate. It requires a candidate's own published normalization and a demonstrated mapping onto a log1p-of-depth-normalized-pseudobulk scale with that dataset's own depth target. There is no candidate, so this condition is not merely unresolved — **it has no subject** |
+| 4 | **The definition of the training mean shift** | **Explicitly documented** | `Δ̄_global` is the mean of `(ȳ_{c,p} − x̄_c)` across all observed condition pairs, over **training** cells (TR Eq. M.6) |
+| 5 | **The provenance of the actual shipped mean-delta vector** | **Inferred but unverified** | That `decoders/k562/mean_delta_global.json` is condition 4's quantity computed over that screen's training partition is the obvious reading and is stated nowhere. HFD #10 separately reports that MC's mean-shift baseline column disagrees with TR Table A.9 in 19 rows, which is unanswered; this audit relies on neither column |
+| 6 | **The clip, and its compatibility with a measured comparator** | **Behaviour documented; compatibility NOT established** | TR Eq. M.2 settles the *behaviour*: `x_base = max(0, x_ctrl + Δ̄)`, so the clip forms the baseline state and not the shift. **Compatibility is a separate question and is unresolved.** A measured leave-one-out mean-shift residual built from a candidate's counts has no clip in it, is computed over a different averaging universe, and is not shown to be the same quantity — which is exactly what frozen protocol §3.7 says and what §0.1's counterexample turns on |
+
+**Conditions 3 and 6 are the ones that matter for E1's classification, and neither is resolved.**
+Conditions 1 and 4 are definitions on the model's side; 2 and 5 are supported readings of shipped
+artifacts; 3 cannot be addressed without a candidate dataset, and 6 is settled only as mechanism,
+not as compatibility. So **E1 remains external proxy agreement and E2 remains blocked**, and this
+audit asserts no change to either.
+
+### The other Phase 6D.1 blockers
 
 | Phase 6D.1 blocker | Status after this audit |
 |---|---|
-| **Units and normalization unknown** (README condition 3; protocol §0.2 conditions 1–2) | **Substantially resolved on the training side**: pseudobulk, scale to 𝑆 = 12,142 for this decoder's family, natural log(1+𝑥) (TR §M.2.2, Table M.4). The statement that the *decoder's own output* is on that scale remains **supported, not documented** |
-| **Averaging universe of the mean shift unknown** (protocol §0.2 condition 3) | **Resolved as a definition**: all observed condition pairs of the screen, over training cells (TR Eq. M.6). Whether the shipped JSON is that exact quantity is **inferred but unverified** |
-| **Effect of the `max(0, ·)` clip unrecorded** (protocol §0.2 condition 4) | **Resolved**: the clip forms the baseline state, not the shift (TR Eq. M.2) |
-| **Generative vocabulary not recorded** (README condition 4) | **Partly resolved**: size documented as 19,881 tokens. Membership still unknown, and the 18,238-symbol shipped decoder order **conflicts** with TR's "all 19,881 genes". The meaning of a gene's absence stays blocked |
+| **Generative vocabulary not recorded** (README condition 4) | **Partly resolved**: size documented as 19,881 tokens. Membership still unknown, and its relationship to the shipped 18,238-symbol decoder order is **unresolved** (question 8). The meaning of a gene's absence stays blocked |
 | **Whether MYC was held out** | **Unchanged — unknown.** The holdout *rule* is now documented; the *membership* is not published |
 | **Decoder direction caveat** | **Unchanged.** No source discusses rank-depth reliability or truncation, and the two first-party descriptions of the decoder's direction feature (±1 versus 1/0) **conflict** |
 | **No independent dataset** | Unchanged by this audit; see [source-discovery.md](source-discovery.md) |
-
-Because three of protocol §0.2's four conditions now have documentary answers and the fourth has a
-supported one, the question of whether E1 may be called something stronger than *external proxy
-agreement* is now a live protocol question rather than an unanswerable one. **It is not answered
-here.** Changing E1's status would be an amendment to a frozen protocol, which this phase is not
-authorized to make, and which the protocol's own rules require to be dated and justified. The
-evidence is recorded; the classification stands as frozen.
