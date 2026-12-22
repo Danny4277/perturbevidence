@@ -104,7 +104,14 @@ appear beside it.
   the local Norman copy).
 * A highly-variable-gene panel so narrow that non-measurement cannot be distinguished from
   non-prediction. **Threshold, fixed now and not relaxed: fewer than 10,000 measured genes
-  mapping to the model vocabulary excludes the dataset for E1 as a primary analysis.**
+  mapping into the verified 18,238-symbol `k562` decoder gene order
+  (`benchmarks/gpu_reference/genes.npy`, sha256 `c88e6495…`) excludes the dataset for E1 as a
+  primary analysis.** The reference gene set of this criterion has been **clarified**, not
+  changed: the number 10,000 is untouched, and the denominator is now named for the enumerated
+  list this repository actually holds. **Whether that list is equivalent to the generative
+  model's gene vocabulary remains unestablished** (§1.1), so every count under this criterion is
+  reported as *mapping into the decoder gene order* and never as *mapping into the model
+  vocabulary*.
 * No recorded knockdown efficiency.
 * Fewer than 30 cells behind the perturbation's aggregate, **as documented**.
 
@@ -127,8 +134,10 @@ best with the prediction is forbidden; if more than one qualifies, all are repor
 
 ### 1.1 The vocabulary denominator: what the committed evidence settles, and what it does not
 
-The 10,000-gene threshold counts measured genes **mapping to the model vocabulary**. A
-re-examination of this repository's own committed files establishes more than the first
+The 10,000-gene threshold counts measured genes **mapping into the verified 18,238-symbol
+`k562` decoder gene order** — the operative definition, per §1. (Earlier text in this document's
+first amendment, preserved in §11, phrases it as "the model vocabulary"; that phrasing is
+historical and is superseded by this section and by §1.) A re-examination of this repository's own committed files establishes more than the first
 amendment credited, and less than the threshold needs. **Three things are not the same**, and
 conflating any two of them is the error this section exists to stop:
 
@@ -280,7 +289,8 @@ two endpoints are never reported over a merged set.
 * **A predicted gene not measured is excluded and counted.** It is never scored as a miss:
   absence from a panel is not a wrong prediction.
 * **A measured gene not predicted is excluded from E1**, and reported in the coverage table.
-  Without a recorded model vocabulary, silence cannot be distinguished from inability to emit.
+  Without a recorded **generative** vocabulary, silence cannot be distinguished from inability to
+  emit; the decoder gene order does not settle it (§1.1).
 * **An uncertain measured direction is excluded before scoring**, by a rule fixed now and
   applied to the per-replicate measured residuals of §3.5: a gene whose measured residual does
   not have the same sign in every replicate, or whose across-replicate mean residual lies
@@ -440,9 +450,24 @@ there, and is reported separately. Comparison set {A, B, C} per replicate:
 | Abstentions reported separately | D: prediction wrong (predicted −, measured +) | D: prediction right (predicted −, measured −) |
 
 The difference is strictly positive in R1 and **zero in R2**, so the improvement is **not
-consistent across replicates** and §10 records a failure. The consensus-filtered analysis
-reported +1 in both replicates and saw none of it. That is the whole point of running the two
-separately, and it is why §8.1's per-replicate figures are not reported at all.
+consistent across replicates**: §8.2's robustness condition fails. The consensus-filtered
+analysis reported +1 in both replicates and saw none of it. That is the whole point of running
+the two separately, and it is why §8.1's per-replicate figures are not reported at all.
+
+**The overall outcome of this example is nevertheless *inconclusive*, not failure.** Two of its
+four genes — B and D — have measured residual signs that disagree between replicates, so the
+direction-uncertain fraction is **2/4 = 50%**, above the **25% ceiling** of §10.2. Under §10's
+precedence, an analysis-time uncertainty condition outranks the metrics of §10.3, so a real run
+with these numbers would be reported as **inconclusive with its reason**, and the computed
+figures would be shown as exploratory and labelled as such.
+
+The example is constructed to demonstrate **the robustness statistic**: how §8.2 detects an
+inconsistency that §8.1 cannot, and why the two analyses are separate. The proportions were
+chosen to make the arithmetic checkable by hand, not to describe an admissible dataset. **It
+does not override, relax or substitute for any eligibility or uncertainty requirement**, and
+nothing in it licenses reporting a failure — or a success — where §10.1 or §10.2 has already
+decided the outcome. A demonstration of a statistic is never a route around the precedence
+rules.
 
 ### 8.4 Common rules
 
