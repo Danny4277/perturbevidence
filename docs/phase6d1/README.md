@@ -11,11 +11,18 @@ previously assessed Replogle 2022 release and three preprocessed files already o
 one local K562 file contains no MYC perturbation at all, so it cannot even repeat Phase 4's
 training-family consistency check.
 
+**Protocol amendment, 2026-12-22 (pre-data).** The frozen protocol carries a dated amendment
+(§11) correcting thirteen methodological points — chiefly that a residual direction is **not**
+invariant under a monotone rescaling, and that E1 is therefore **external proxy agreement**
+rather than validation of the model-defined direction. No candidate dataset has been identified,
+no data file has been opened as evidence and no outcome has been computed, so the corrections
+are methodological, not outcome-driven. The E1 / E2 separation stands and **E2 remains blocked**.
+
 | Document | What it contains |
 |---|---|
 | [evidence-audit.md](evidence-audit.md) | The four categories of existing evidence kept apart, and a field-by-field audit of what the documentation and artifacts support about prediction semantics, with unknowns marked |
 | [independence-assessment.md](independence-assessment.md) | What is locally available, why Replogle-family membership limits the conclusions precisely, the ten unresolved requirements for an independent dataset, and the request for separate authorization to look for one |
-| [biological-evaluation-protocol.md](biological-evaluation-protocol.md) | The frozen protocol: eligibility, alignment, the measured reference, mapping, exclusions, metrics, baselines, uncertainty, leakage prevention, and success / failure / inconclusive / not-run declared in advance |
+| [biological-evaluation-protocol.md](biological-evaluation-protocol.md) | The frozen protocol, with a dated pre-data amendment (§11): eligibility, alignment, the per-replicate measured comparator, mapping, exclusions, metrics, baselines, the two randomization nulls, uncertainty, leakage prevention, and success / failure / inconclusive / not-run declared in advance with their precedence |
 | [execution-proposal.md](execution-proposal.md) | Datasets and sizes, licensing, software and revisions, hardware recommended by the workload (CPU, not GPU or TPU), compute estimates, $0 expenditure, and the eleven proposed Phase 6D.2 steps |
 
 ## The four categories, in one line each
@@ -26,8 +33,10 @@ training-family consistency check.
    full list, 0/25 decoded alone, collapsing to 0/64 in each list's bottom quarter. Agreement
    between two components of one model.
 3. **Consistency with a training-data family** — established and weak. 74.4% directional
-   accuracy on 437 genes, which reduces to a six-gene advantage over CellGemma's own shipped
-   baseline vector, with poor ranking precision.
+   accuracy on 437 genes, which reduces to a **six-gene advantage on the cases where the
+   prediction and CellGemma's own shipped baseline vector genuinely disagree about direction** —
+   within an overall net of eleven, the other five being genes the vector does not call at all —
+   with poor ranking precision.
 4. **Independent biological validation** — **not established and not attempted.**
 
 The first three can all hold for a model that reproduces its training distribution and
@@ -35,13 +44,21 @@ generalizes to nothing. Only the fourth separates those cases.
 
 ## Blocking conditions
 
-1. No independent dataset has been identified; everything available is training family.
+1. No independent dataset has been identified; everything available here is training family.
+   Discovery has not been authorized, so this says what has been examined, not that no such
+   dataset exists anywhere.
 2. No local file contains the reference perturbation.
 3. The model's units and normalization are unknown, so quantitative decoder validation cannot
    even be defined.
-4. The gene vocabulary is not recorded, so coverage cannot be computed exactly.
-5. Biological replicates are scarce in public perturbation screens.
-6. The decoder direction caveat is unresolved.
+4. The gene vocabulary is not recorded, so coverage cannot be computed exactly — and the
+   protocol's 10,000-gene panel criterion has no denominator, which makes it an unresolved
+   execution prerequisite rather than a threshold to relax (protocol §1.1).
+5. The model's token sign is defined against an averaged, clipped baseline, so its direction is
+   **not** invariant under a monotone rescaling (protocol §0.1), and the measured comparator is
+   not shown to be the same quantity (§3.7). E1 is therefore **external proxy agreement**, not
+   validation of the model-defined direction.
+6. Biological replicates are scarce in public perturbation screens.
+7. The decoder direction caveat is unresolved.
 
 Conditions 1 and 3 are independent of each other: resolving one does not unblock the other.
 
@@ -54,7 +71,8 @@ Conditions 1 and 3 are independent of each other: resolving one does not unblock
 * What units and normalization the decoder's inputs and outputs are in.
 * Why the decoder's signs reverse in the lower half of a full-length list.
 * Whether the committed T4 reference is reproducible on other hardware (22 of 25 genes shared
-  with an M4 Pro run, different membership in both direction lists).
+  with an M4 Pro run, 12 of 25 positional signed agreement, different membership in both
+  direction lists). It is not the prefix of the full-length run, and is not a truncation of it.
 * Whether the local Norman copy's recorded `A549` cell type is a relabelling, a re-derivation
   or a mislabelling.
 

@@ -36,9 +36,14 @@ Four findings follow, and each is a blocker on its own:
    Perturb-seq* family the model card lists; Norman is the listed *Norman CRISPRa* dataset.
    Independence fails before any other criterion is considered.
 3. **The gene panel is a 5,000-gene highly-variable subset**, against a model vocabulary
-   recorded at 18,238 genes. Even with a matching perturbation, most of a full-length
-   prediction would be unmeasurable, and absence in the panel could not be distinguished from
-   absence in the prediction.
+   observed at 18,238 genes. Even with a matching perturbation, much of a full-length
+   prediction would likely be unmeasurable, and absence in the panel could not be distinguished
+   from absence in the prediction. **Panel size alone does not establish this, and is not a
+   coverage figure**: a count of measured genes says nothing about whether *these* predicted
+   genes are among them. Prediction-specific coverage is the per-gene mapping rate of
+   [protocol §4](biological-evaluation-protocol.md), computed against the prediction's own gene
+   list — and it has not been computed for any candidate, because there is no candidate. The
+   panel count is a dataset-level screening criterion, nothing more.
 4. **The Norman copy records `A549` as its cell type**, while the published Norman 2019 screen
    is K562. Whether this copy was relabelled, re-derived or mislabelled is **unknown**, and an
    unresolved provenance discrepancy disqualifies a file from an evaluation reference
@@ -62,7 +67,10 @@ data":
 3. **The comparator is inside the model.** CellGemma ships a mean-delta vector; this dataset's
    own measured mean shift correlates with it at Spearman 0.9752. Scoring the prediction
    against the dataset therefore scores it largely against a vector it already carries, which
-   is why Phase 4's 74.4% reduces to a six-gene advantage over that vector.
+   is why Phase 4's 74.4% reduces to a **six-gene advantage on the cases where the prediction
+   and that vector genuinely disagree about direction** — within an overall net of eleven genes,
+   the other five being genes the vector does not call at all
+   ([protocol §7.3](biological-evaluation-protocol.md)).
 4. **The decoder was fitted on this family**, so any quantitative agreement between decoded
    values and these measurements would be consistency with the fitting data, not accuracy.
 5. **Consequence.** A comparison against any Replogle-family file supports *"the pipeline
@@ -77,7 +85,7 @@ dataset's own documentation, not from how well it agrees with a prediction.
 
 | # | Requirement | How it would be established | Status |
 |---|---|---|---|
-| 1 | **Independence from model training** | The dataset is absent from every family the model card lists (Nadig & Replogle Perturb-seq, LINCS L1000, SciPlex 3, Tahoe-100M, EmeraldBay, Norman CRISPRa, VCC, Parse, Dong, TISCH2), *and* published after the checkpoint's training cut-off, or demonstrably excluded. Both, because a list is not exhaustive evidence | **unresolved** |
+| 1 | **Independence from model training** | The dataset is absent from every family the model card lists (Nadig & Replogle Perturb-seq, LINCS L1000, SciPlex 3, Tahoe-100M, EmeraldBay, Norman CRISPRa, VCC, Parse, Dong, TISCH2), *and* published after the checkpoint's training cut-off, or demonstrably excluded. Both, because a list is not exhaustive evidence. **A publication date after the checkpoint is necessary and is not sufficient**: the deposition and the underlying cells can both predate the paper, an aggregator in the training list (Tahoe-100M, TISCH2, LINCS) can carry a re-release of the same experiment under a different accession, and a later paper can re-analyse earlier cells. Independence requires the date *plus* positive evidence about the accession, the cells behind it and any re-release of them | **unresolved** |
 | 2 | **Matching perturbation** | CRISPRi knockdown of the same target gene, by the same mechanism — not a knockout, not an shRNA, not a drug | **unresolved** |
 | 3 | **Matching organism and cell line** | Human K562 for the committed reference, recorded in the dataset's own metadata | **unresolved** |
 | 4 | **Matching biological context** | Comparable culture conditions and assay; recorded, not assumed from the cell line's name | **unresolved** |
@@ -110,8 +118,17 @@ Partly, and the distinction matters for Phase 6D.2 scoping:
   normalization are known, and the model's own units are unknown. This blocks magnitude
   validation independently of dataset independence.
 * **A signed-token directional check is the only part that could, in principle, run** on an
-  independent dataset, because direction survives an unknown monotone scale. It is therefore
-  the primary endpoint of the frozen protocol.
+  independent dataset — but **not because direction is scale-free**. An earlier version of this
+  assessment said direction survives an unknown monotone scale; that holds for a comparison
+  against a *single fixed control*, and fails for a residual against an *averaged or clipped*
+  baseline, which is what a token's sign is defined against
+  ([protocol §0.1](biological-evaluation-protocol.md) carries the counterexample). The check is
+  therefore the protocol's primary endpoint as **external proxy agreement**, not as validation
+  of the model-defined direction: the model's clipped baseline residual and a measured
+  leave-one-out mean-shift residual are not shown to be the same quantity
+  ([protocol §3.7](biological-evaluation-protocol.md)). Calling it validation would need the
+  model's units, normalization, averaging universe and clip recorded first
+  ([protocol §0.2](biological-evaluation-protocol.md)).
 
 ## 6. Blocking conditions, in order
 
@@ -120,11 +137,17 @@ Partly, and the distinction matters for Phase 6D.2 scoping:
    impossible from local data.
 3. **The model's units and normalization are unknown**, so no quantitative decoder validation
    can be defined, let alone run.
-4. **The gene vocabulary is not recorded**, so coverage cannot be computed exactly.
+4. **The gene vocabulary is not recorded**, so coverage cannot be computed exactly, and the
+   protocol's 10,000-gene panel criterion has no denominator — an unresolved execution
+   prerequisite ([protocol §1.1](biological-evaluation-protocol.md)), not a threshold to relax.
 5. **Biological replicates are scarce** in public perturbation screens, so even an independent
    dataset may not support replicate-level uncertainty.
 6. **The decoder direction caveat is unresolved** (signs collapse in the lower half of a
    real list), which bounds what a directional result could mean for the decoded values.
+7. **The model's residual direction is not scale-free** and its comparator is not shown to
+   match a measured mean-shift residual, so even a clean E1 result is **external proxy
+   agreement** rather than validation of the model-defined direction
+   ([protocol §0.1–§0.2, §3.7](biological-evaluation-protocol.md)).
 
 ## 7. Request for separate authorization
 
@@ -134,9 +157,11 @@ here. The following would be needed, and is requested as its own authorization:
 **7.1 Source discovery (network, no bulk download).** Search the public record — GEO, ArrayExpress,
 the Single Cell Portal, recent CRISPRi Perturb-seq papers — for a human K562 CRISPRi knockdown
 screen with non-targeting controls, biological replicates, recorded knockdown efficiency, and a
-publication date after the checkpoint's training data. For each candidate, record the
+publication date after the checkpoint's training data — treating that date as **necessary and
+not sufficient**, per requirement 1. For each candidate, record the
 accession, licence, size, gene panel, replicate structure and the evidence for and against
-independence, and decide requirement 1 **before** any download. Estimated cost: $0 (public
+independence, the deposition date as distinct from the publication date, and whether any listed
+aggregator re-releases the same cells; and decide requirement 1 **before** any download. Estimated cost: $0 (public
 metadata); estimated effort: one working session. Deliverable: a candidate table with an
 independence verdict per row and no data downloaded.
 

@@ -6,7 +6,10 @@ numbers rather than guesses.
 
 ## 0. The blocker comes first
 
-**No qualifying dataset exists.** Every measurement available is CellGemma training family, and
+**No qualifying dataset has been identified.** That is a statement about what this project has
+looked at, not a claim that none exists: source discovery has not been authorized and has not
+been performed, so the public record is simply unexamined. Every measurement available *here* is
+CellGemma training family, and
 the local K562 file does not contain the reference perturbation at all
 ([independence-assessment.md](independence-assessment.md)). Phase 6D.2 as a validation
 experiment cannot start. What can start, with separate authorization, is **source discovery**
@@ -47,6 +50,7 @@ changes the storage and compute picture and should be flagged during discovery, 
 | `anndata` / `scanpy` | **not installed** | only if a candidate needs AnnData-specific handling; prefer plain `h5py`, which was sufficient for the local inspection |
 | CellGemma at the pinned revision `6212145e0131d3744171739ea5232afc6aaa7c76` | **not needed** | no new prediction is generated; the evaluated prediction already exists in `benchmarks/phase3/long8192_mps/` with recorded token IDs |
 | The `k562` decoder at its recorded revision and checksums | **not needed for E1** | E1 scores token signs. The decoder enters only in E2, which is blocked |
+| The model's gene vocabulary as an enumerated list, with the checksums of the files it came from | **not available** | the denominator of the protocol's 10,000-gene panel criterion ([protocol §1.1](biological-evaluation-protocol.md)). An unresolved execution prerequisite: until it exists, that criterion cannot be evaluated and the outcome is *not run* |
 
 **The key scoping fact: Phase 6D.2 needs no model inference.** The prediction is already
 committed. The experiment is a comparison between a stored token list and a measured matrix.
@@ -101,18 +105,26 @@ Each step stops if its check fails, and no later step may change an earlier one'
 2. **Record the prediction first.** Fix the evaluated prediction, its generation configuration
    and its file checksums, and commit that record **before** the dataset is opened.
 3. **Establish independence in writing** for the candidate, against every training family the
-   model card lists, with the evidence and the publication date. Stop if it fails.
+   model card lists, with the evidence, the publication date *and* the deposition date, and a
+   check of whether any listed aggregator re-releases the same cells. The publication date alone
+   does not settle it. Stop if it fails.
 4. **Record eligibility** against protocol §1, field by field, including replicate count,
-   control count, knockdown efficiency and gene-panel size. Stop if any exclusion applies.
+   control count, knockdown efficiency and gene-panel size. Stop if any exclusion applies, and
+   stop equally if a criterion **cannot be evaluated** — the panel criterion cannot be, while
+   the vocabulary denominator of protocol §1.1 is unresolved, and that is a *not run*, not an
+   admission on panel size alone.
 5. **Download and checksum** the file; record the licence; keep it out of the repository.
 6. **Build the measured reference** per protocol §3, including the leave-one-out mean shift,
    with no input from the prediction.
 7. **Map genes** per §4 and freeze the scored gene set per §5, reporting every count, before
    any metric is computed.
 8. **Compute E1** — the primary endpoint, then the secondary endpoints, then all four baseline
-   families and the permutation nulls, on that same scored set.
+   families and both randomization nulls, on that same scored set, with the shipped-baseline
+   improvement taken on the jointly scored, non-abstaining genes and the abstentions tabulated
+   separately. Label every number **external proxy agreement**, per protocol §0.2.
 9. **Report the outcome** against the pre-declared success, failure, inconclusive and not-run
-   conditions of §10, without changing them.
+   conditions of §10, in that section's fixed precedence — an eligibility or uncertainty failure
+   outranks any metric already computed — without changing them.
 10. **Commit only derived numbers**: the scored set, the counts, the metrics, the baselines, the
     nulls and the checksums. No measurement matrix enters the repository.
 11. **Leave E2 blocked** and say so explicitly in the report, with the units and normalization

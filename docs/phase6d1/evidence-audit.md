@@ -34,9 +34,15 @@ Measured in Phase 3 on a real naturally terminated 512-entry prediction
 |---|---|
 | First 25 entries decoded alone (a 25-entry list) | 0 / 25 |
 | The same 25 entries decoded inside the full list | 25 / 25 |
-| The committed T4 reference's 25 genes, inside the full list | 25 / 25 |
+| The committed T4 reference's 25 genes, located wherever they occur in the full list | 25 / 25 |
 | All 512 entries | 273 / 512 |
 | Bottom quarter of each direction list | 0 / 64 (`+`), 0 / 64 (`−`) |
+
+The third row is a lookup of the reference's genes inside the full list, **not** a decode of
+the full list's opening entries. The committed T4 reference is a separate 25-entry run from
+different hardware: its positional signed agreement with the full run's first 25 entries is 12
+of 25 and its gene overlap is 22 of 25, so it is **not the literal prefix** of the full-length
+M4 Pro prediction and must not be described as a truncation of it.
 
 **What it licenses.** That the truncated 25-entry decode explains the reference's
 top-of-list sign disagreement, and that the decoder's own list-length features drive it.
@@ -57,10 +63,14 @@ Phase 4 Track A ([phase4/findings.md](../phase4/findings.md)) compared the full-
   375 / 437 (85.8%) against the change versus untreated control.
 * A size- and composition-matched random signed list scores 0.5047 [0.4668, 0.5424]; **0 of
   1,000 draws** reach 74.4%. Permuting signs over the same genes: 0 of 1,000 at or above.
-* **The advantage over CellGemma's own shipped baseline is six genes.** Against the clipped
+* **The advantage over CellGemma's own shipped baseline is six genes on the cases where the
+  two genuinely disagree about direction** — distinct from the overall net of eleven, which
+  includes five genes the baseline does not call at all. Against the clipped
   `max(0, control + mean_delta_global) − control` vector the token sign simply repeats the
   vector's direction on 412 of 437 genes; the two genuinely differ on 18. The net +11
-  decomposes exactly as +6 from those 18 and +5 from 7 genes where the vector is exactly zero.
+  decomposes exactly as +6 from those 18 directional disagreements and +5 from 7 genes where
+  the vector abstains at exactly zero. The +6 is the improvement over a baseline that states a
+  direction; the +11 is the overall net and is not the same figure.
 * **Ranking is poor and the negative result stands**: positive list P@10 0.20, P@25 0.12;
   negative list P@10 0.00, P@25 0.04.
 * The production 25-entry reference scores 17/25 against the residual, with 4.9% of random
@@ -97,6 +107,7 @@ documentation quoted in this repository), **derived** (measured here from record
 | A token's sign is the predicted residual relative to the dataset-wide mean-shift baseline | **recorded** — the model documentation quoted in [decoder-direction-caveat.md](../decoder-direction-caveat.md); the schema's `direction_reference` carries it |
 | A `+` means expression rises relative to the **untreated control** | **unknown**. It does not follow: the baseline is the control plus the average response, so a token's sign and the change against control differ whenever the mean shift dominates |
 | How a sign maps to a magnitude | **unknown** — the token carries no magnitude |
+| Whether a token's sign is invariant under a monotone rescaling of expression | **no** — **derived**: a residual taken against an *averaged* baseline is not transform-invariant. Perturbed 5 against references 1 and 8 gives residual +0.5; squaring every value, a strictly increasing transform, gives 25 against 1 and 64 and residual −7.5. Pairwise order is preserved, the sign against the average is not. The model's baseline is additionally clipped at zero on its own unrecorded scale ([protocol §0.1](biological-evaluation-protocol.md)) |
 | Decoder-free direction check against control | **derived**: with `baseline = max(0, control + mean_shift)`, a token whose sign matches the gene's mean shift is on that side of the control. Holds for 23 of 25 reference tokens; `−VIM` and `+UROD` depend on magnitudes the tokens do not carry. **This is arithmetic on the prediction, not evidence about a cell** |
 
 ### 2.2 Perturbation-specific residuals
@@ -155,7 +166,7 @@ documentation quoted in this repository), **derived** (measured here from record
 | Whether natural termination means the list is biologically complete | **unknown, and not implied** |
 | Repeated genes | **derived**: 5 repeats in 512 entries, each with the first occurrence's sign. The notebook keeps repeats as separate decoder inputs, so **the same gene decodes to different values at its two ranks** (`−WDR43`: −0.5876 at rank 1, +0.0053 at rank 152, where the second disagrees with its token) |
 | Dangling sign before EOS | **derived**: 1 (`... -MARS2 +` then EOS); the notebook's parser drops it without comment |
-| Truncation | **derived**: the committed 25-entry reference is the first 4.9% of that prediction's entries, and decoding it alone is what produced 0/25 sign agreement |
+| Truncation | **derived**: decoding the full run's **own first 25 entries** alone is what produced 0/25 sign agreement. The committed 25-entry reference is a *separate* run on different hardware, not that prefix — 12 of 25 positional signed agreement and 22 of 25 gene overlap against those first 25 entries. Its 25 entries are 4.9% of the full run's **length**, which is a comparison of sizes and not a claim that one is a prefix of the other |
 | Whether another cell or perturbation terminates at a similar length | **unknown** — one run, one cell, one configuration |
 | Whether the released T4 reference is reproducible | **unknown**: an M4 Pro greedy run shares 22 of 25 genes with different membership in both direction lists (Spearman 0.992 over the shared genes). Hardware, kernels, software versions and the original run's unrecorded generation configuration all differ |
 
