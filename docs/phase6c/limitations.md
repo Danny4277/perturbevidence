@@ -137,5 +137,8 @@ Recorded as protocol corrections C7–C10.
   `other` the drug concentration stays unknown rather than inapplicable. Only `genetic` rules a
   concentration out.
 * **A token's direction and its symbol's type are validated**, so an unrecognised sign cannot
-  be silently counted as neither identical nor opposite, and a symbol that is not text cannot
-  silently fail to match. Both raise `ComparisonError` like every other invalid input.
+  be silently misclassified as opposite, and a symbol that is not text cannot silently fail to
+  match. Both raise `ComparisonError` like every other invalid input. *(Corrected 2026-12-22:
+  this entry first said such a sign was counted as neither identical nor opposite. Opposite
+  signs are the remainder of the shared genes after the identical ones, so it was counted as
+  opposite — a disagreement the data never recorded. The behaviour is unchanged.)*
