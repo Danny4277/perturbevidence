@@ -1,5 +1,5 @@
 {
-  "comparison_version": "prediction-comparison-v1",
+  "comparison_version": "prediction-comparison-v2",
   "protocol": "docs/phase6c/comparison-protocol.md",
   "configuration": {
     "top_k": [
@@ -11,12 +11,13 @@
   },
   "metric_definitions": {
     "jaccard_similarity": "|shared symbols| / |union of symbols|; undefined when both lists are empty.",
-    "top_k_overlap": "Symbols shared among the first k by rank, over a denominator of min(k, len(left), len(right)); the shorter list is never padded.",
+    "top_k_overlap": "Symbols shared between each list's own first k by rank, over a denominator of min(k, len(left), len(right)). Each prefix is cut at k or at its list's own length, so the two prefixes may differ in length; both lengths are reported, the shorter list is never padded, and there is no single effective k when they differ.",
     "signed_token_agreement": "Among shared symbols, how many carry the same sign in both lists and how many carry opposite signs. A string comparison, not a biological claim.",
     "rank_differences": "For each shared symbol, right rank minus left rank, each rank taken within its own full list.",
     "mean_absolute_rank_difference": "Mean of |right rank - left rank| over shared symbols; undefined when none are shared.",
     "spearman_rank_correlation": "Pearson correlation of the two within-shared rank orderings; defined for at least two shared genes, reported with that count, and with no significance test.",
-    "biological_directional_agreement": "Never reported. See its reason field."
+    "biological_directional_agreement": "Never reported. See its reason field.",
+    "establishment": "Per comparability value: recorded (in a checksummed manifest, or a committed run's files and provenance sidecar), documented (a source note asserts it and nothing here can check it against the run), partial, not_recorded or not_applicable. Only recorded and not_applicable values can establish that two fields match; any value can establish that they differ."
   },
   "left": {
     "prediction_id": "fixture-compare-base",
@@ -35,6 +36,11 @@
       "-NOP56"
     ],
     "decoded_values_available": false,
+    "schema_quantity": {
+      "field": "",
+      "label": "",
+      "represented_in_schema": false
+    },
     "direction_reference": "No decoder is recorded for this artifact; a token's sign has no stated numeric reference.",
     "direction_reference_known": false,
     "experimental_context": {
@@ -60,24 +66,96 @@
       "file_sha256": {}
     },
     "comparability_fields": {
-      "organism": "human",
-      "cell_line": "K562",
-      "dataset": "synthetic fixture dataset",
-      "control_cell": "0",
-      "perturbation_kind": "genetic",
-      "perturbation_type": "CRISPRi knockdown",
-      "perturbation_target": "MYC",
-      "dose": "not applicable",
-      "exposure": "not applicable",
-      "model_name": "synthetic/test-model",
-      "model_revision": "0000000000000000000000000000000000000000",
-      "decoding": "greedy",
-      "generation_settings": "{\"max_new_tokens\": 50}",
-      "gene_vocabulary": "not recorded",
-      "decoded_values_representation": "not recorded",
-      "decoder_name": "not recorded",
-      "decoder_revision": "not recorded",
-      "baseline_semantics": "not recorded"
+      "organism": {
+        "value": "human",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "cell_line": {
+        "value": "K562",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "dataset": {
+        "value": "synthetic fixture dataset",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "control_cell": {
+        "value": "0",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "perturbation_kind": {
+        "value": "genetic",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "perturbation_type": {
+        "value": "CRISPRi knockdown",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "perturbation_target": {
+        "value": "MYC",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "drug_concentration": {
+        "value": "not applicable",
+        "establishment": "not_applicable",
+        "note": "A genetic perturbation has no drug concentration; the recorded perturbation kind says so."
+      },
+      "exposure_duration": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": "A genetic perturbation also has a duration between perturbation and readout; this prediction records none, which is not the same as there being none."
+      },
+      "model_name": {
+        "value": "synthetic/test-model",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "model_revision": {
+        "value": "0000000000000000000000000000000000000000",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "decoding": {
+        "value": "greedy",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "generation_settings": {
+        "value": "{\"max_new_tokens\": 50}",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "gene_vocabulary": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      },
+      "decoded_values_representation": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      },
+      "decoder_name": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      },
+      "decoder_revision": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      },
+      "baseline_semantics": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      }
     },
     "scientific_limitations": [
       "Synthetic fixture: the prediction is invented and supports no scientific claim."
@@ -98,6 +176,11 @@
       "-RPL5"
     ],
     "decoded_values_available": false,
+    "schema_quantity": {
+      "field": "",
+      "label": "",
+      "represented_in_schema": false
+    },
     "direction_reference": "No decoder is recorded for this artifact; a token's sign has no stated numeric reference.",
     "direction_reference_known": false,
     "experimental_context": {
@@ -123,24 +206,96 @@
       "file_sha256": {}
     },
     "comparability_fields": {
-      "organism": "not recorded",
-      "cell_line": "HUDEP-2",
-      "dataset": "not recorded",
-      "control_cell": "3",
-      "perturbation_kind": "genetic",
-      "perturbation_type": "CRISPRa activation",
-      "perturbation_target": "GATA1",
-      "dose": "not applicable",
-      "exposure": "not applicable",
-      "model_name": "synthetic/test-model",
-      "model_revision": "0000000000000000000000000000000000000000",
-      "decoding": "greedy",
-      "generation_settings": "{\"max_new_tokens\": 50}",
-      "gene_vocabulary": "not recorded",
-      "decoded_values_representation": "not recorded",
-      "decoder_name": "not recorded",
-      "decoder_revision": "not recorded",
-      "baseline_semantics": "not recorded"
+      "organism": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      },
+      "cell_line": {
+        "value": "HUDEP-2",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "dataset": {
+        "value": "not recorded",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "control_cell": {
+        "value": "3",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "perturbation_kind": {
+        "value": "genetic",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "perturbation_type": {
+        "value": "CRISPRa activation",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "perturbation_target": {
+        "value": "GATA1",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "drug_concentration": {
+        "value": "not applicable",
+        "establishment": "not_applicable",
+        "note": "A genetic perturbation has no drug concentration; the recorded perturbation kind says so."
+      },
+      "exposure_duration": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": "A genetic perturbation also has a duration between perturbation and readout; this prediction records none, which is not the same as there being none."
+      },
+      "model_name": {
+        "value": "synthetic/test-model",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "model_revision": {
+        "value": "0000000000000000000000000000000000000000",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "decoding": {
+        "value": "greedy",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "generation_settings": {
+        "value": "{\"max_new_tokens\": 50}",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "gene_vocabulary": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      },
+      "decoded_values_representation": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      },
+      "decoder_name": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      },
+      "decoder_revision": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      },
+      "baseline_semantics": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      }
     },
     "scientific_limitations": [
       "Synthetic fixture: the prediction is invented and supports no scientific claim."
@@ -148,20 +303,24 @@
   },
   "classification": {
     "class": "cross_context",
-    "reason": "Recorded conditions differ in: cell_line, control_cell, perturbation_type, perturbation_target; and are unknown in: organism, dataset. With more than one condition unmatched, no difference between the lists can be attributed to any single one of them."
+    "reason": "Recorded conditions differ in: cell_line, dataset, control_cell, perturbation_type, perturbation_target; and are unknown in: organism, exposure_duration. 7 fields in the list are unmatched, so no difference between the lists can be attributed to any single one of them."
   },
   "context_differences": [
     {
       "field": "organism",
       "left": "human",
       "right": "not recorded",
+      "left_establishment": "recorded",
+      "right_establishment": "not_recorded",
       "status": "unknown",
-      "note": "Recorded only in an artifact manifest's biological context. The committed reference run has no field for it, so it is unknown rather than assumed."
+      "note": "Recorded only in an artifact manifest's biological context. The committed reference run's provenance sidecar records no organism, so it is unknown rather than assumed."
     },
     {
       "field": "cell_line",
       "left": "K562",
       "right": "HUDEP-2",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
       "status": "differ",
       "note": ""
     },
@@ -169,13 +328,17 @@
       "field": "dataset",
       "left": "synthetic fixture dataset",
       "right": "not recorded",
-      "status": "unknown",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "differ",
       "note": ""
     },
     {
       "field": "control_cell",
       "left": "0",
       "right": "3",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
       "status": "differ",
       "note": ""
     },
@@ -183,6 +346,8 @@
       "field": "perturbation_kind",
       "left": "genetic",
       "right": "genetic",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
       "status": "match",
       "note": ""
     },
@@ -190,6 +355,8 @@
       "field": "perturbation_type",
       "left": "CRISPRi knockdown",
       "right": "CRISPRa activation",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
       "status": "differ",
       "note": ""
     },
@@ -197,27 +364,35 @@
       "field": "perturbation_target",
       "left": "MYC",
       "right": "GATA1",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
       "status": "differ",
       "note": ""
     },
     {
-      "field": "dose",
+      "field": "drug_concentration",
       "left": "not applicable",
       "right": "not applicable",
+      "left_establishment": "not_applicable",
+      "right_establishment": "not_applicable",
       "status": "match",
-      "note": ""
+      "note": "A genetic perturbation has no drug concentration; the recorded perturbation kind says so."
     },
     {
-      "field": "exposure",
-      "left": "not applicable",
-      "right": "not applicable",
-      "status": "match",
-      "note": ""
+      "field": "exposure_duration",
+      "left": "not recorded",
+      "right": "not recorded",
+      "left_establishment": "not_recorded",
+      "right_establishment": "not_recorded",
+      "status": "unknown",
+      "note": "A genetic perturbation also has a duration between perturbation and readout; this prediction records none, which is not the same as there being none."
     },
     {
       "field": "model_name",
       "left": "synthetic/test-model",
       "right": "synthetic/test-model",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
       "status": "match",
       "note": ""
     },
@@ -225,13 +400,17 @@
       "field": "model_revision",
       "left": "0000000000000000000000000000000000000000",
       "right": "0000000000000000000000000000000000000000",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
       "status": "match",
-      "note": "The committed reference run records a model id, an accelerator and a framework, but no model revision, so a comparison involving it leaves this unknown."
+      "note": ""
     },
     {
       "field": "decoding",
       "left": "greedy",
       "right": "greedy",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
       "status": "match",
       "note": ""
     },
@@ -239,6 +418,8 @@
       "field": "generation_settings",
       "left": "{\"max_new_tokens\": 50}",
       "right": "{\"max_new_tokens\": 50}",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
       "status": "match",
       "note": ""
     },
@@ -246,6 +427,8 @@
       "field": "gene_vocabulary",
       "left": "not recorded",
       "right": "not recorded",
+      "left_establishment": "not_recorded",
+      "right_establishment": "not_recorded",
       "status": "unknown",
       "note": "The manifest schema has no field for the gene vocabulary, so this is unknown for every prediction. A symbol missing from one list cannot be told from one that prediction could not emit."
     },
@@ -253,6 +436,8 @@
       "field": "decoded_values_representation",
       "left": "not recorded",
       "right": "not recorded",
+      "left_establishment": "not_recorded",
+      "right_establishment": "not_recorded",
       "status": "unknown",
       "note": ""
     },
@@ -260,6 +445,8 @@
       "field": "decoder_name",
       "left": "not recorded",
       "right": "not recorded",
+      "left_establishment": "not_recorded",
+      "right_establishment": "not_recorded",
       "status": "unknown",
       "note": ""
     },
@@ -267,6 +454,8 @@
       "field": "decoder_revision",
       "left": "not recorded",
       "right": "not recorded",
+      "left_establishment": "not_recorded",
+      "right_establishment": "not_recorded",
       "status": "unknown",
       "note": ""
     },
@@ -274,6 +463,8 @@
       "field": "baseline_semantics",
       "left": "not recorded",
       "right": "not recorded",
+      "left_establishment": "not_recorded",
+      "right_establishment": "not_recorded",
       "status": "unknown",
       "note": ""
     }
@@ -302,7 +493,9 @@
       {
         "available": true,
         "requested_k": 5,
-        "effective_k": 3,
+        "left_prefix_length": 5,
+        "right_prefix_length": 3,
+        "asymmetric_prefixes": true,
         "denominator": 3,
         "overlap": 2,
         "fraction": 0.6666666666666666,
@@ -312,12 +505,14 @@
           "HBG1",
           "HBZ"
         ],
-        "note": "one prediction is shorter than k=5; the denominator is 3, the shorter list was not padded"
+        "note": "The prefixes are different lengths: left 5, right 3. The overlap was taken between those two prefixes, so there is no single depth at which it was measured. The denominator is 3, the shorter list was not padded, and a symbol deep in the longer prefix can count here while an equal-depth comparison would miss it."
       },
       {
         "available": true,
         "requested_k": 10,
-        "effective_k": 3,
+        "left_prefix_length": 5,
+        "right_prefix_length": 3,
+        "asymmetric_prefixes": true,
         "denominator": 3,
         "overlap": 2,
         "fraction": 0.6666666666666666,
@@ -327,12 +522,14 @@
           "HBG1",
           "HBZ"
         ],
-        "note": "one prediction is shorter than k=10; the denominator is 3, the shorter list was not padded"
+        "note": "The prefixes are different lengths: left 5, right 3. The overlap was taken between those two prefixes, so there is no single depth at which it was measured. The denominator is 3, the shorter list was not padded, and a symbol deep in the longer prefix can count here while an equal-depth comparison would miss it."
       },
       {
         "available": true,
         "requested_k": 25,
-        "effective_k": 3,
+        "left_prefix_length": 5,
+        "right_prefix_length": 3,
+        "asymmetric_prefixes": true,
         "denominator": 3,
         "overlap": 2,
         "fraction": 0.6666666666666666,
@@ -342,7 +539,7 @@
           "HBG1",
           "HBZ"
         ],
-        "note": "one prediction is shorter than k=25; the denominator is 3, the shorter list was not padded"
+        "note": "The prefixes are different lengths: left 5, right 3. The overlap was taken between those two prefixes, so there is no single depth at which it was measured. The denominator is 3, the shorter list was not padded, and a symbol deep in the longer prefix can count here while an equal-depth comparison would miss it."
       }
     ],
     "signed_token_agreement": {
@@ -391,12 +588,17 @@
   "quantitative_magnitude_comparison": {
     "available": false,
     "kind": "not_licensed",
-    "reason": "Comparability of the decoded numbers is not documented. Unmet requirements: decoded values on both sides; same quantity; documented units; documented normalization; same baseline semantics; matched biological and generation conditions.",
+    "reason": "Comparability of the decoded numbers is not documented. Unmet requirements: decoded values recorded on both sides; the recorded values reach the prediction schema; same quantity; documented units; documented normalization; same decoder; same baseline semantics; matched biological and generation conditions.",
     "requirements": [
       {
-        "requirement": "decoded values on both sides",
+        "requirement": "decoded values recorded on both sides",
         "satisfied": false,
         "detail": "at least one prediction records signed tokens only, so there is no magnitude to compare"
+      },
+      {
+        "requirement": "the recorded values reach the prediction schema",
+        "satisfied": false,
+        "detail": "no decoded values are recorded, so none could reach the schema"
       },
       {
         "requirement": "same quantity",
@@ -414,6 +616,11 @@
         "detail": "The manifest schema has no normalization field, so how each array was scaled is unrecorded on both sides. Unsatisfiable until such a field exists."
       },
       {
+        "requirement": "same decoder",
+        "satisfied": false,
+        "detail": "decoder name: not recorded vs not recorded (unknown); decoder revision: not recorded vs not recorded (unknown). A decoder trained on one dataset's screens says nothing about another's, so two different decoders produce numbers that are not on one scale."
+      },
+      {
         "requirement": "same baseline semantics",
         "satisfied": false,
         "detail": "baseline description: 'not recorded' vs 'not recorded' (unknown). Free text, so equality here is string equality, not established equivalence."
@@ -421,7 +628,7 @@
       {
         "requirement": "matched biological and generation conditions",
         "satisfied": false,
-        "detail": "not matched or not recorded: organism, cell_line, dataset, control_cell, perturbation_type, perturbation_target"
+        "detail": "not matched or not established: organism, cell_line, dataset, control_cell, perturbation_type, perturbation_target, exposure_duration"
       }
     ]
   },
@@ -433,6 +640,7 @@
     "Every metric here describes two generated token lists. Agreement between them may reflect shared biology, shared training data, shared prompt structure or a shared gene-frequency prior, and this comparison cannot tell those apart.",
     "The manifest schema records no gene vocabulary, so a symbol absent from one prediction cannot be distinguished from a symbol that prediction could not emit. Every set metric below inherits that ambiguity.",
     "Only 2 gene(s) are shared, so the rank correlation is dominated by sampling; at two shared genes it can only be +1 or -1 and carries no information.",
+    "At least one top-k cut-off compared prefixes of different lengths, because one prediction is shorter than the other. There is no single depth at which those overlaps were measured; each reports both prefix lengths.",
     "SYNTHETIC FIXTURE: at least one side is a labelled test fixture with invented numbers. This comparison is an engineering demonstration and is not evidence about any gene."
   ]
 }

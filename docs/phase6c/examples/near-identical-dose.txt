@@ -1,0 +1,68 @@
+# Example: near-identical-dose
+#
+# 0.5 uM against 0.5000001 uM: two concentrations that any six-significant-figure display rounds together, compared as the numbers that were recorded.
+#
+# Both sides are labelled SYNTHETIC FIXTURES with invented numbers. This output is an
+# engineering demonstration and is evidence about no gene. Regenerate with
+# python scripts/phase6c_examples.py
+
+Comparison (prediction-comparison-v2), protocol docs/phase6c/comparison-protocol.md
+
+  left:  fixture-drug-exposure  [artifact]  SYNTHETIC FIXTURE
+         SYNTHETIC — small-molecule inhibition of JQ1 (BRD4 inhibitor), HepG2
+  right: fixture-drug-exposure-near-dose  [artifact]  SYNTHETIC FIXTURE
+         SYNTHETIC — small-molecule inhibition of JQ1 (BRD4 inhibitor), HepG2
+
+  class: cross_context
+         Recorded conditions differ in: drug_concentration. That is the only field in the list that is unmatched. It is still not a one-factor design: the conditions nobody records are unchecked, so a difference between the two token lists cannot be attributed to this field either. A matched pair differing in exactly one recorded condition, with everything else recorded and equal, is a Phase 6D prerequisite.
+
+Recorded conditions
+  = organism: human  |  human
+  = cell_line: HepG2  |  HepG2
+  = dataset: synthetic fixture dataset  |  synthetic fixture dataset
+  = control_cell: DMSO-control-7  |  DMSO-control-7
+  = perturbation_kind: chemical  |  chemical
+  = perturbation_type: small-molecule inhibition  |  small-molecule inhibition
+  = perturbation_target: JQ1 (BRD4 inhibitor)  |  JQ1 (BRD4 inhibitor)
+  ≠ drug_concentration: 0.5 uM  |  0.5000001 uM
+  = exposure_duration: 6.0 hours  |  6.0 hours
+  = model_name: synthetic/test-model  |  synthetic/test-model
+  = model_revision: 0000000000000000000000000000000000000000  |  0000000000000000000000000000000000000000
+  = decoding: greedy  |  greedy
+  = generation_settings: {"max_new_tokens": 50}  |  {"max_new_tokens": 50}
+  ? gene_vocabulary: not recorded  |  not recorded   [not_recorded | not_recorded]
+  = decoded_values_representation: expression  |  expression
+  = decoder_name: synthetic/test-decoder-hepg2  |  synthetic/test-decoder-hepg2
+  = decoder_revision: 2222222222222222222222222222222222222222  |  2222222222222222222222222222222222222222
+  = baseline_semantics: Invented zero baseline.  |  Invented zero baseline.
+
+Descriptive metrics (two generated token lists, nothing more)
+  lengths: left 4, right 4
+  shared (4): CDKN1A, NOP56, TP53, WDR43
+  unique to left (0): none
+  unique to right (0): none
+  Jaccard: 1.0000
+  top-5: 4/4  (prefixes left 4, right 4)
+  top-10: 4/4  (prefixes left 4, right 4)
+  top-25: 4/4  (prefixes left 4, right 4)
+  signed tokens identical: 4 / 4
+  signed tokens opposite:  0 / 4
+  mean |rank difference|:  0.0000
+  Spearman rho: 1.0000  (shared genes: 4, no p-value)
+
+Unavailable
+  quantitative magnitude comparison: [not_licensed] Comparability of the decoded numbers is not documented. Unmet requirements: documented units; documented normalization; matched biological and generation conditions.
+    - documented units: The manifest schema has no units field. Two artifacts can both declare log2_fold_change while one is a ratio of normalized counts and the other of raw counts, and nothing recorded distinguishes them. Unsatisfiable until such a field exists; see the Phase 6D prerequisites.
+    - documented normalization: The manifest schema has no normalization field, so how each array was scaled is unrecorded on both sides. Unsatisfiable until such a field exists.
+    - matched biological and generation conditions: not matched or not established: drug_concentration
+  biological directional agreement: [not_licensed] Not licensed. Biological directional agreement requires each prediction's token semantics to have been independently established -- against held-out measurements or a validated decoder -- and Phase 6B recorded that as blocking: no additional genuine prediction may be activated before its token semantics have been independently established. A manifest asserting a direction reference is not evidence of one, and the committed reference prediction's own sign semantics remain qualified by the unresolved decoder direction caveat. Signed-token agreement is reported instead, and it is a string comparison.
+
+Limitations
+  - Prediction overlap is not experimental validation: nothing here was measured.
+  - Prediction overlap is not a causal mechanism: nothing was perturbed outside a prompt.
+  - Prediction overlap is not statistical significance: no null distribution was built and no p-value is computed.
+  - Prediction overlap is not therapeutic effectiveness.
+  - Every metric here describes two generated token lists. Agreement between them may reflect shared biology, shared training data, shared prompt structure or a shared gene-frequency prior, and this comparison cannot tell those apart.
+  - The manifest schema records no gene vocabulary, so a symbol absent from one prediction cannot be distinguished from a symbol that prediction could not emit. Every set metric below inherits that ambiguity.
+  - Only 4 gene(s) are shared, so the rank correlation is dominated by sampling; at two shared genes it can only be +1 or -1 and carries no information.
+  - SYNTHETIC FIXTURE: at least one side is a labelled test fixture with invented numbers. This comparison is an engineering demonstration and is not evidence about any gene.

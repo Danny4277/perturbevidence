@@ -32,6 +32,7 @@ from src.pipelines.prediction_comparison import (  # noqa: E402
     comparability_fields,
     compare_fields,
     compare_selections,
+    schema_quantity,
     token_metrics,
 )
 from src.pipelines.prediction_selection import (  # noqa: E402
@@ -85,6 +86,13 @@ def test_top_k_overlap_denominators_are_hand_checked():
     ]
     assert [o.shared for o in m.top_k] == [("A",), ("A", "C"), ("A", "C", "D")]
     assert not any(o.truncated for o in m.top_k)
+    # Equal-length lists: both prefixes are the same depth, so nothing is asymmetric.
+    assert [(o.left_prefix_length, o.right_prefix_length) for o in m.top_k] == [
+        (2, 2),
+        (3, 3),
+        (5, 5),
+    ]
+    assert not any(o.asymmetric for o in m.top_k)
 
 
 def test_signed_token_agreement_is_hand_checked():
@@ -133,14 +141,45 @@ def test_identical_inputs_give_perfect_agreement():
 
 
 def test_unequal_lengths_shrink_the_denominator_and_do_not_pad():
-    # left 5, right 3; shared {A, D}. top-5 can only be 2 of min(5, 5, 3) = 3.
+    # left 5, right 3; shared {A, D}. top-5 can only be 2 of min(5, 5, 3) = 3, and the two
+    # prefixes are 5 and 3 long: there is no single depth at which it was measured.
     short = tokens(("+A", 1), ("-D", 2), ("+Z", 3))
     m = token_metrics(LEFT, short, ComparisonConfig(top_k=(5,)))
     overlap = m.top_k[0]
     assert (overlap.requested_k, overlap.denominator, overlap.overlap) == (5, 3, 2)
-    assert overlap.truncated
-    assert "not padded" in overlap.as_dict()["note"]
-    assert overlap.as_dict()["fraction"] == pytest.approx(2 / 3)
+    assert (overlap.left_prefix_length, overlap.right_prefix_length) == (5, 3)
+    assert overlap.truncated and overlap.asymmetric
+    exported = overlap.as_dict()
+    assert exported["asymmetric_prefixes"] is True
+    assert "left 5, right 3" in exported["note"]
+    assert "not padded" in exported["note"]
+    assert "effective_k" not in exported, "a single effective k would imply one depth"
+    assert exported["fraction"] == pytest.approx(2 / 3)
+
+
+def test_an_asymmetric_prefix_overlap_differs_from_an_equal_depth_one():
+    """Hand-calculated, and the reason both prefix lengths are reported.
+
+    left:  +A(1) +B(2) +C(3) +D(4) +E(5)     right: +X(1) +E(2) +Y(3)
+
+    At k=5 the prefixes are left[:5] (all five) and right[:3] (all three), so E is in both:
+    overlap 1 over a denominator of min(5, 5, 3) = 3.
+    An equal-depth comparison at that same denominator -- left[:3] = {A, B, C} against
+    right[:3] = {X, E, Y} -- shares nothing: overlap 0.
+    One number for "the" depth cannot describe both, which is why the result reports the two
+    prefix lengths instead of an effective k.
+    """
+    left = tokens(("+A", 1), ("+B", 2), ("+C", 3), ("+D", 4), ("+E", 5))
+    right = tokens(("+X", 1), ("+E", 2), ("+Y", 3))
+    overlap = token_metrics(left, right, ComparisonConfig(top_k=(5,))).top_k[0]
+    assert (overlap.left_prefix_length, overlap.right_prefix_length) == (5, 3)
+    assert overlap.denominator == 3
+    assert overlap.overlap == 1 and overlap.shared == ("E",)
+
+    depth = overlap.denominator
+    equal_depth = {t.symbol for t in left[:depth]} & {t.symbol for t in right[:depth]}
+    assert equal_depth == set(), "the equal-depth overlap at the same denominator is 0"
+    assert overlap.overlap != len(equal_depth)
 
 
 # ----------------------------------------------------------- undefined is not zero
@@ -236,11 +275,37 @@ def _pair(tmp_path, left_name: str, right_name: str):
 
 
 def test_matching_conditions_on_both_sides_reach_the_matched_class(tmp_path):
-    left, right = _pair(tmp_path, "compare_base", "compare_identical")
+    """A chemical pair, because only a chemical perturbation records both a concentration and
+    a duration: every field in the recorded-condition list is recorded on both sides."""
+    left, right = _pair(tmp_path, "drug_perturbation", "drug_perturbation_twin")
     result = compare_selections(left, right)
     assert result.classification == "matched_conditions"
-    assert "no difference between the lists can be attributed" in result.classification_reason
-    assert all(f.status == "match" for f in result.fields if f.field_name in ("cell_line",))
+    unmatched = [f.field_name for f in result.fields if f.status != "match"]
+    assert unmatched == ["gene_vocabulary"], unmatched
+    assert left.identity != right.identity
+
+
+def test_the_matched_class_claims_only_that_the_listed_fields_match(tmp_path):
+    """It is not a finding of experimental reproducibility, and the reason says so."""
+    left, right = _pair(tmp_path, "drug_perturbation", "drug_perturbation_twin")
+    reason = compare_selections(left, right).classification_reason
+    assert "That is all this class asserts" in reason
+    assert "not independently established experimental reproducibility" in reason
+    assert "nobody recorded" in reason
+    assert "no difference between the two token lists can be attributed" in reason
+
+
+def test_an_unrecorded_genetic_duration_keeps_a_pair_out_of_the_matched_class(tmp_path):
+    """Two identical genetic fixtures are *not* matched: neither records how long after
+    transduction the prediction applies, and that is unknown rather than inapplicable."""
+    left, right = _pair(tmp_path, "compare_base", "compare_identical")
+    result = compare_selections(left, right)
+    assert result.classification == "descriptive_only"
+    duration = next(f for f in result.fields if f.field_name == "exposure_duration")
+    assert (duration.left, duration.right) == (NOT_RECORDED, NOT_RECORDED)
+    assert duration.status == "unknown"
+    assert "also has a duration between perturbation and readout" in duration.note
+    assert "exposure_duration" in result.classification_reason
 
 
 def test_a_different_cell_line_is_a_cross_context_comparison(tmp_path):
@@ -263,30 +328,122 @@ def test_an_unrecorded_field_is_unknown_on_both_sides_not_a_match(tmp_path):
     assert "no field for the gene vocabulary" in vocabulary.note
 
 
-def test_the_reference_prediction_records_no_organism_or_model_revision():
-    """So no comparison involving it can be a matched one. That is the metadata's state, not
-    a bug in the comparison."""
+def test_the_reference_run_reports_its_recorded_control_cell_from_the_sidecar():
+    """The provenance sidecar records the control cell's barcode. Reporting "not recorded"
+    for it was wrong: the value exists, beside the run, in a file this repository checksums."""
     fields = comparability_fields(select_prediction())
-    assert fields["organism"] == NOT_RECORDED
-    assert fields["model_revision"] == NOT_RECORDED
-    assert fields["cell_line"] == "K562"
-    assert fields["perturbation_target"] == "MYC"
+    control = fields["control_cell"]
+    assert control.value == "GGGACCTGTCATGGCC-1 (cell_index 0)"
+    assert control.establishment == "recorded"
+    assert "provenance sidecar" in control.note
 
 
-def test_a_dose_is_not_applicable_to_a_genetic_perturbation_rather_than_missing(tmp_path):
+def test_the_reference_model_revision_is_documented_not_verified():
+    """The notebook states it and the sidecar carries it, while saying it is not verifiable
+    from the run files. A documented value can show a difference; it cannot show a match."""
+    revision = comparability_fields(select_prediction())["model_revision"]
+    assert revision.value == "6212145e0131d3744171739ea5232afc6aaa7c76"
+    assert revision.establishment == "documented"
+    assert revision.can_establish_a_match is False
+    assert "not verifiable from the run files" in revision.note
+
+
+def test_the_reference_generation_settings_are_partial():
+    """run_info.json records the decoding flags; the sidecar lists what was not recorded. A
+    partially unknown setting cannot establish fully matched conditions."""
+    settings = comparability_fields(select_prediction())["generation_settings"]
+    assert settings.establishment == "partial"
+    assert settings.can_establish_a_match is False
+    assert "do_sample" in settings.value and "max_new_tokens" in settings.value
+    assert "not recorded" in settings.note
+
+
+def test_the_reference_organism_stays_unknown():
+    """The sidecar records no organism, and nothing fills it in from what K562 obviously is."""
+    fields = comparability_fields(select_prediction())
+    assert fields["organism"].value == NOT_RECORDED
+    assert fields["organism"].establishment == "not_recorded"
+    assert fields["cell_line"].value == "K562"
+    assert fields["perturbation_target"].value == "MYC"
+
+
+def test_reading_the_sidecar_modifies_nothing():
+    """It is read for provenance and never written, and no manifest is manufactured for the
+    reference run."""
+    import hashlib
+
+    sidecar = ROOT / "benchmarks" / "gpu_reference" / "provenance.json"
+    before = hashlib.sha256(sidecar.read_bytes()).hexdigest()
+    comparability_fields(select_prediction())
+    compare_selections(select_prediction(), select_prediction())
+    assert hashlib.sha256(sidecar.read_bytes()).hexdigest() == before
+    assert select_prediction().manifest is None, "the reference run has no manifest and gets none"
+    assert not list((ROOT / "benchmarks" / "gpu_reference").glob("**/manifest.json"))
+
+
+def test_two_equal_but_documented_values_do_not_make_a_match():
+    """A self-comparison of the reference: the model revision is the same string on both
+    sides and still unknown, because neither side's copy is verifiable."""
+    reference = select_prediction()
+    revision = next(
+        f for f in compare_fields(reference, reference) if f.field_name == "model_revision"
+    )
+    assert revision.left == revision.right
+    assert revision.status == "unknown"
+    assert "not established well enough to call it a match" in revision.note
+
+
+def test_a_drug_concentration_is_inapplicable_to_a_genetic_perturbation(tmp_path):
+    """A CRISPRi knockdown has no concentration, and the recorded kind says so. This is the
+    one field where absence is inapplicability rather than a missing value."""
     left, right = _pair(tmp_path, "compare_base", "compare_identical")
     fields = {f.field_name: f for f in compare_fields(left, right)}
-    assert fields["dose"].left == NOT_APPLICABLE
-    assert fields["dose"].status == "match", "two genetic perturbations agree about the dose"
+    assert fields["drug_concentration"].left == NOT_APPLICABLE
+    assert fields["drug_concentration"].left_establishment == "not_applicable"
+    assert fields["drug_concentration"].status == "match"
+    assert "no drug concentration" in fields["drug_concentration"].note
 
 
-def test_a_chemical_perturbation_differs_from_a_genetic_one_on_dose(tmp_path):
+def test_a_chemical_perturbation_differs_from_a_genetic_one_on_concentration(tmp_path):
     left, right = _pair(tmp_path, "compare_base", "drug_perturbation")
     fields = {f.field_name: f for f in compare_fields(left, right)}
-    assert fields["dose"].left == NOT_APPLICABLE
-    assert fields["dose"].right != NOT_APPLICABLE
-    assert fields["dose"].status == "differ"
+    assert fields["drug_concentration"].left == NOT_APPLICABLE
+    assert fields["drug_concentration"].right != NOT_APPLICABLE
+    assert fields["drug_concentration"].status == "differ"
     assert fields["perturbation_kind"].status == "differ"
+
+
+def test_two_concentrations_that_print_alike_are_not_the_same_concentration(tmp_path):
+    """The defect this closes: amounts were compared after %g formatting, which prints
+    0.5 uM and 0.5000001 uM identically, so two different doses matched."""
+    left, right = _pair(tmp_path, "drug_perturbation", "drug_near_duplicate_dose")
+    assert f"{0.5:g}" == f"{0.5000001:g}" == "0.5", "the premise: they format alike"
+    fields = {f.field_name: f for f in compare_fields(left, right)}
+    dose = fields["drug_concentration"]
+    assert dose.left == "0.5 uM"
+    assert dose.right == "0.5000001 uM"
+    assert dose.status == "differ"
+    assert compare_selections(left, right).classification == "cross_context"
+    # The duration is identical in both, so the concentration is the only difference.
+    assert fields["exposure_duration"].status == "match"
+
+
+def test_a_concentration_and_a_duration_are_separate_fields(tmp_path):
+    left, right = _pair(tmp_path, "drug_perturbation", "drug_perturbation_twin")
+    fields = {f.field_name: f for f in compare_fields(left, right)}
+    assert fields["drug_concentration"].left == "0.5 uM"
+    assert fields["exposure_duration"].left == "6.0 hours"
+    assert "dose" not in fields and "exposure" not in fields
+
+
+def test_an_amount_without_units_cannot_establish_a_match(tmp_path):
+    """1 of an unrecorded unit is not 1 uM, so the value is partial and cannot match."""
+    from src.pipelines.prediction_comparison import _amount
+
+    value = _amount(1.0, None, applicable=True)
+    assert value.value == "1.0 (units not recorded)"
+    assert value.establishment == "partial"
+    assert value.can_establish_a_match is False
 
 
 def test_the_reference_compared_with_itself_is_not_a_matched_comparison():
@@ -328,7 +485,7 @@ def test_incompatible_representations_name_the_quantity_that_differs(tmp_path):
 def test_a_signed_token_only_artifact_has_no_magnitude_to_compare(tmp_path):
     left, right = _pair(tmp_path, "compare_base", "lfc_perturbation")
     result = compare_selections(left, right)
-    decoded = next(r for r in result.magnitude if r.name == "decoded values on both sides")
+    decoded = next(r for r in result.magnitude if r.name == "decoded values recorded on both sides")
     assert not decoded.satisfied
     assert "signed tokens only" in decoded.detail
 
@@ -484,8 +641,11 @@ def test_the_cli_compares_the_reference_with_itself_by_default():
 
 
 def test_the_cli_rejects_a_nonsense_top_k():
+    """The CLI turns text into a configuration and reports what the library refused, so the
+    two cannot disagree about what is valid."""
     assert "whole numbers" in _cli("--top-k", "five", expect=2).stderr
-    assert "positive cut-off" in _cli("--top-k", "0", expect=2).stderr
+    assert "must be at least 1" in _cli("--top-k", "0", expect=2).stderr
+    assert "repeats a cut-off" in _cli("--top-k", "5,5", expect=2).stderr
 
 
 def test_the_cli_lists_selectable_predictions_without_comparing():
@@ -535,3 +695,187 @@ def test_no_fixture_artifact_is_committed_with_the_examples():
     directory = ROOT / "docs" / "phase6c"
     assert not list(directory.glob("**/manifest.json"))
     assert not list(directory.glob("**/*.npy"))
+
+
+# ----------------------------------------------------------- 4. magnitude diagnostics
+
+
+def test_a_recorded_absolute_expression_never_reaches_the_prediction_schema(tmp_path):
+    """Decoded values present in the artifact are not the same thing as a quantity the
+    schema represents: expression with no baseline is neither a fold change nor a residual,
+    so the recorded numbers never arrive, and the requirement says which side lost them."""
+    left, right = _pair(tmp_path, "expression_without_baseline", "lfc_perturbation")
+    assert left.decoded_values_available is True
+    assert schema_quantity(left) == ("", "absolute expression")
+    result = compare_selections(left, right)
+    recorded = next(
+        r for r in result.magnitude if r.name == "decoded values recorded on both sides"
+    )
+    assert recorded.satisfied, "both manifests do record decoded values"
+    reaches = next(
+        r for r in result.magnitude if r.name == "the recorded values reach the prediction schema"
+    )
+    assert not reaches.satisfied
+    assert "absolute expression" in reaches.detail
+    assert "an absolute level is neither" in reaches.detail
+    assert "never reach this comparison" in reaches.detail
+    assert result.left["schema_quantity"]["represented_in_schema"] is False
+
+
+def test_expression_with_a_baseline_reaches_the_schema_as_a_residual(tmp_path):
+    left, _right = _pair(tmp_path, "genetic_perturbation", "lfc_perturbation")
+    assert schema_quantity(left) == ("residual", "expression minus recorded baseline (residual)")
+
+
+def test_two_different_decoders_fail_the_decoder_requirement(tmp_path):
+    """Everything else recorded is identical, so this isolates the decoder: numbers from two
+    decoders are not on one scale whatever their representation strings say."""
+    left, right = _pair(tmp_path, "lfc_perturbation", "other_decoder_identity")
+    result = compare_selections(left, right)
+    decoder = next(r for r in result.magnitude if r.name == "same decoder")
+    assert not decoder.satisfied
+    assert "synthetic/test-decoder" in decoder.detail
+    assert "synthetic/test-decoder-mk2" in decoder.detail
+    assert "differ" in decoder.detail
+    fields = {f.field_name: f for f in result.fields}
+    assert fields["decoder_name"].status == "differ"
+    assert fields["decoder_revision"].status == "differ"
+    # Same quantity, and still not comparable.
+    assert fields["decoded_values_representation"].status == "match"
+    assert not result.magnitude_available
+
+
+def test_the_same_decoder_satisfies_that_requirement_and_magnitude_is_still_refused(tmp_path):
+    """The decoder check is a real check, not a formality: it passes here, and the comparison
+    is still refused on units and normalization. Nothing in Phase 6C can satisfy all of it."""
+    left, right = _pair(tmp_path, "lfc_perturbation", "lfc_perturbation")
+    result = compare_selections(left, right)
+    decoder = next(r for r in result.magnitude if r.name == "same decoder")
+    assert decoder.satisfied
+    assert not result.magnitude_available
+    assert {"documented units", "documented normalization"} <= {
+        r.name for r in result.magnitude if not r.satisfied
+    }
+
+
+def test_the_schema_quantity_rule_matches_the_application(tmp_path):
+    """One rule, two readers. If the app's Prediction tab and this module ever disagree about
+    what a decoded array becomes, one of them is mislabelling a column."""
+    from app import view_models as vm
+
+    for name in (
+        "genetic_perturbation",
+        "lfc_perturbation",
+        "expression_without_baseline",
+        "compare_base",
+        "drug_perturbation",
+    ):
+        root = tmp_path / name
+        root.mkdir()
+        registry = PredictionRegistry(root)
+        folder = fx.BUILDERS[name](root)
+        pid = registry.register(folder, registered_utc="2026-12-21T00:00:00Z").prediction_id
+        selection = artifact_selection(registry, pid, allow_synthetic=True)
+        field_name, label = schema_quantity(selection)
+        quantity = vm.decoded_quantity(selection)
+        assert field_name == quantity.field, name
+        if field_name:
+            assert label == quantity.label, name
+
+
+def test_every_pair_in_this_phase_is_refused_a_magnitude_comparison(tmp_path):
+    """Not a claim about these fixtures: units and normalization have no manifest field, so
+    no pair can satisfy the list."""
+    pairs = [
+        ("lfc_perturbation", "other_decoder_identity"),
+        ("genetic_perturbation", "lfc_perturbation"),
+        ("drug_perturbation", "drug_perturbation_twin"),
+        ("compare_base", "compare_identical"),
+        ("expression_without_baseline", "lfc_perturbation"),
+    ]
+    for index, (left_name, right_name) in enumerate(pairs):
+        root = tmp_path / f"pair{index}"
+        root.mkdir()
+        left, right = _pair(root, left_name, right_name)
+        result = compare_selections(left, right)
+        assert not result.magnitude_available, (left_name, right_name)
+        exported = result.as_dict()
+        assert exported["quantitative_magnitude_comparison"]["available"] is False
+        assert exported["metrics"]["biological_directional_agreement"]["available"] is False
+
+
+# ----------------------------------------------------------- 5. the library boundary
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"top_k": ()}, "non-empty tuple"),
+        ({"top_k": (5, 0)}, "must be at least 1"),
+        ({"top_k": (-1,)}, "must be at least 1"),
+        ({"top_k": (5, "10")}, "not a whole number"),
+        ({"top_k": (5, True)}, "not a whole number"),
+        ({"top_k": [5]}, "non-empty tuple"),
+        ({"top_k": (5, 5)}, "repeats a cut-off"),
+        ({"small_sample_shared": -1}, "cannot be negative"),
+        ({"small_sample_shared": 1.5}, "whole number"),
+    ],
+)
+def test_the_configuration_is_validated_in_the_library(kwargs, message):
+    """Not only in the CLI: a caller using the module directly must not be able to ask for a
+    cut-off that is quietly dropped."""
+    with pytest.raises(ComparisonError, match=message):
+        ComparisonConfig(**kwargs)
+
+
+def test_an_invalid_cut_off_is_refused_rather_than_filtered_out():
+    """The old behaviour silently skipped k <= 0, so a caller asking for top-0 and top-5 got
+    one cut-off back and no word about the other."""
+    with pytest.raises(ComparisonError):
+        token_metrics(LEFT, RIGHT, ComparisonConfig(top_k=(0, 5)))
+
+
+@pytest.mark.parametrize(
+    "bad, message",
+    [
+        ((("+A", 1), ("+A", 2)), "more than once"),
+        ((("+A", 1), ("+B", 1)), "more than once"),
+        ((("+A", 0),), "1-based"),
+        ((("+A", -3),), "1-based"),
+    ],
+)
+def test_a_malformed_token_list_is_refused_by_the_metric_function(bad, message):
+    """Passed straight to ``token_metrics``, not only through a selection. A repeated symbol
+    used to be overwritten in a dictionary, which is how a rank silently became arbitrary."""
+    with pytest.raises(ComparisonError, match=message):
+        token_metrics(tokens(*bad), RIGHT)
+    with pytest.raises(ComparisonError, match=message):
+        token_metrics(RIGHT, tokens(*bad))
+
+
+def test_a_token_list_of_the_wrong_type_is_refused():
+    with pytest.raises(ComparisonError, match="not a RankedToken"):
+        token_metrics(({"symbol": "A", "direction": "up", "rank": 1},), RIGHT)
+    with pytest.raises(ComparisonError, match="not a whole number"):
+        token_metrics((RankedToken("A", "up", 1.5),), RIGHT)
+    with pytest.raises(ComparisonError, match="blank symbol"):
+        token_metrics((RankedToken("  ", "up", 1),), RIGHT)
+
+
+def test_a_configuration_of_the_wrong_type_is_refused():
+    with pytest.raises(ComparisonError, match="not a ComparisonConfig"):
+        token_metrics(LEFT, RIGHT, {"top_k": (5,)})
+    with pytest.raises(ComparisonError, match="not a ComparisonConfig"):
+        compare_selections(select_prediction(), select_prediction(), {"top_k": (5,)})
+
+
+def test_invalid_input_and_an_undefined_metric_stay_distinct():
+    """An undefined metric is a well-formed comparison with no value; invalid input is a
+    caller's mistake. One returns, the other raises, and neither looks like the other."""
+    undefined = token_metrics((), ())
+    assert isinstance(undefined.jaccard, Unavailable)
+    assert undefined.jaccard.kind == "undefined"
+    with pytest.raises(ComparisonError):
+        token_metrics(tokens(("+A", 1), ("+A", 2)), ())
+    # The empty-input case above is valid input, so it must not have raised.
+    assert undefined.shared == ()

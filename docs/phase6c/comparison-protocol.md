@@ -196,3 +196,101 @@ What would have to exist before any of this could support a quantitative or biol
 
 Until 1–3 exist, this module's honest output is: descriptive list comparison, with unavailable
 magnitude and directional conclusions, and the reasons named.
+
+---
+
+## Correction, 2026-12-21
+
+This section records changes to the protocol above rather than rewriting it silently. Review
+of the first implementation found six places where the protocol or its implementation claimed
+more than the recorded metadata supports. The text above has been left as it was written;
+where it conflicts with what follows, this section governs.
+
+### C1. Top-*k* has no single effective *k*
+
+§5 said the overlap is reported "with the denominator it actually had" and the implementation
+also reported that denominator as an "effective *k*". The overlap is taken between each list's
+*own* first *k*, so when one list is shorter the two prefixes are **different lengths**, and
+there is no depth at which the comparison was made. A worked case: left `A B C D E`, right
+`X E Y`, *k* = 5. The prefixes are 5 and 3 long and share `E`, so the overlap is 1 over a
+denominator of 3; an equal-depth comparison at that same denominator — `A B C` against
+`X E Y` — shares nothing. One number cannot describe both.
+
+The calculation and the denominator are unchanged. The result now reports
+`left_prefix_length` and `right_prefix_length` separately, flags `asymmetric_prefixes`, and
+carries no `effective_k`. A comparison with any asymmetric cut-off gains a limitation saying
+so.
+
+### C2. Amounts are compared as recorded numbers, and a concentration is not a duration
+
+§1 listed "dose" and "exposure" among the fields to compare. Two corrections:
+
+* The implementation compared them after display formatting, which printed 0.5 uM and
+  0.5000001 uM identically, so two different concentrations matched. Amounts now compare as
+  the recorded number (`repr` of the float) with its unit, and an amount with no recorded unit
+  is `partial` and cannot establish a match at all.
+* The fields are now named `drug_concentration` and `exposure_duration`, because they are two
+  different quantities. A **concentration** is `not applicable` to a genetic perturbation —
+  the recorded kind says none exists. A **duration** is not: a knockdown is read out some time
+  after transduction, so an unrecorded duration is unknown, not inapplicable, and treating it
+  as inapplicable was the protocol asserting metadata nobody recorded. One consequence is
+  deliberate: two genetic predictions can no longer reach the matched class, because neither
+  records a duration.
+
+### C3. "Matched conditions" is a statement about a list of fields
+
+§1.2 was read as a finding about two predictions. It is not. The class asserts that the fields
+named in the recorded-condition list are recorded on both sides, established well enough to
+compare, and equal. It says nothing about any condition nobody recorded, and it is not
+independently established experimental reproducibility. The result's reason now says this.
+
+A related fix: where exactly one recorded condition is unmatched, the result no longer claims
+several are. It still says the pair is not a one-factor design, because the unrecorded
+conditions remain unchecked.
+
+### C4. The reference run's provenance sidecar is read
+
+§4's "two silences are not an agreement" was applied to the committed reference run without
+first reading `benchmarks/gpu_reference/provenance.json`, which exists to record what
+`run_info.json` does not. Reading it (never writing it, and without manufacturing a manifest
+for the reference run) gives three corrections:
+
+* The **control cell** is recorded: barcode `GGGACCTGTCATGGCC-1`, cell index 0. Reporting it as
+  unrecorded was wrong.
+* The **model revision** is recorded in the sidecar as *documented in the source notebook and
+  not verifiable from the run files*, and the sidecar's own `not_recorded` list names the
+  missing revision inside `run_info.json`. It is therefore reported with the value and an
+  establishment of `documented`.
+* The **generation settings** recorded in `run_info.json` are reported, with an establishment
+  of `partial`, because the sidecar lists what was not recorded alongside them.
+
+The **organism** is still unrecorded; nothing fills it in.
+
+This introduces a per-value **establishment**: `recorded` (in a checksummed manifest, or a
+committed run's files and its sidecar), `documented`, `partial`, `not_recorded`,
+`not_applicable`. Only `recorded` and `not_applicable` can establish that two fields *match*;
+any value can establish that they *differ*, because a documented difference is still a
+difference. Two equal but documented values are therefore `unknown`, not `match` — so no
+comparison involving the reference run reaches the matched class, and a self-comparison of the
+reference stays `descriptive_only`.
+
+### C5. The magnitude requirement list was incomplete
+
+§3's table named decoder identity as a requirement and the implementation did not check it. It
+now does: name and revision must both match, because a decoder trained on one dataset's
+screens says nothing about another's. A second requirement was added for a distinction §3
+missed entirely: **decoded values recorded in an artifact are not the same thing as a quantity
+the prediction schema represents.** Expression values with no baseline are neither a fold
+change nor a residual, so they never reach the comparison at all; the requirement now says
+which side's values were lost and why. Units and normalization remain unsatisfiable, so every
+quantitative magnitude comparison remains unavailable in this phase, and biological
+directional agreement remains unavailable in every case.
+
+### C6. Invalid input is not an undefined metric
+
+§1.4's three sources of unavailability cover well-formed comparisons. A malformed input is a
+different thing and is now refused rather than absorbed: the configuration is validated in the
+library and not only in the CLI, an invalid or repeated cut-off raises instead of being
+dropped, and a token list with a repeated symbol, a repeated rank, a rank below 1 or a
+non-token entry raises instead of being silently collapsed in a dictionary. An unavailable
+metric still returns, with its kind and reason; the two are never conflated.

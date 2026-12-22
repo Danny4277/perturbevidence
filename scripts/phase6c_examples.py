@@ -78,6 +78,25 @@ EXAMPLES = {
         "different baselines: the magnitude comparison is refused and says which "
         "requirements failed.",
     ),
+    "matched-recorded-conditions": (
+        "drug_perturbation",
+        "drug_perturbation_twin",
+        "Two chemical perturbations recording the same concentration and the same exposure "
+        "duration: the only class here where every field in the recorded-condition list "
+        "matches, which asserts that those fields agree and nothing more.",
+    ),
+    "near-identical-dose": (
+        "drug_perturbation",
+        "drug_near_duplicate_dose",
+        "0.5 uM against 0.5000001 uM: two concentrations that any six-significant-figure "
+        "display rounds together, compared as the numbers that were recorded.",
+    ),
+    "different-decoders": (
+        "lfc_perturbation",
+        "other_decoder_identity",
+        "The same quantity from two different decoders at two different revisions: the "
+        "decoder requirement fails even though the representation strings match.",
+    ),
     "insufficient-shared-genes": (
         "compare_base",
         "signed_tokens_only",

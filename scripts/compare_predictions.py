@@ -69,7 +69,12 @@ def summarize(result: ComparisonResult) -> str:
     ]
     for f in result.fields:
         mark = {"match": "=", "differ": "≠", "unknown": "?"}[f.status]
-        lines.append(f"  {mark} {f.field_name}: {f.left}  |  {f.right}")
+        # How well each side is established, where it is not simply recorded: a value a
+        # source note asserts cannot make a match, and the line has to show that.
+        tiers = ""
+        if {f.left_establishment, f.right_establishment} - {"recorded", "not_applicable"}:
+            tiers = f"   [{f.left_establishment} | {f.right_establishment}]"
+        lines.append(f"  {mark} {f.field_name}: {f.left}  |  {f.right}{tiers}")
     lines += [
         "",
         "Descriptive metrics (two generated token lists, nothing more)",
@@ -83,7 +88,15 @@ def summarize(result: ComparisonResult) -> str:
         lines.append(f"  top-k overlap: unavailable — {m.top_k.reason}")
     else:
         for o in m.top_k:
-            note = f"  (k truncated to {o.denominator})" if o.truncated else ""
+            # Both prefix lengths, always: when they differ there is no single depth at
+            # which the overlap was taken, and one number would imply there was.
+            prefixes = f"prefixes left {o.left_prefix_length}, right {o.right_prefix_length}"
+            if o.asymmetric:
+                note = f"  ({prefixes} — different depths)"
+            elif o.truncated:
+                note = f"  ({prefixes})"
+            else:
+                note = ""
             lines.append(f"  top-{o.requested_k}: {o.overlap}/{o.denominator}{note}")
     lines += [
         f"  signed tokens identical: {_value(m.identical_signs)} / {m.shared_count}",
@@ -145,8 +158,12 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:
         print(f"--top-k must be whole numbers, got {args.top_k!r}", file=sys.stderr)
         return 2
-    if not top_k or any(k <= 0 for k in top_k):
-        print("--top-k must name at least one positive cut-off", file=sys.stderr)
+    try:
+        # The library validates the configuration; the CLI only turns text into one and
+        # reports what the library refused, so the two can never disagree.
+        config = ComparisonConfig(top_k=top_k)
+    except ComparisonError as e:
+        print(f"--top-k is not usable: {e}", file=sys.stderr)
         return 2
 
     try:
@@ -162,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        result = compare_selections(left, right, ComparisonConfig(top_k=top_k))
+        result = compare_selections(left, right, config)
     except ComparisonError as e:
         print(f"cannot compare: {e}", file=sys.stderr)
         return 1

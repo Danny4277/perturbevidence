@@ -650,6 +650,59 @@ def undeclared_representation(root: Path) -> Path:
     return _manifest(folder, data)
 
 
+def drug_near_duplicate_dose(root: Path) -> Path:
+    """``drug_perturbation``'s twin, at 0.5000001 uM rather than 0.5 uM.
+
+    Two different concentrations that any display format rounding to six significant figures
+    prints identically. The pair exists so a comparison that formats before it compares is
+    caught by a test rather than by a reader.
+    """
+    folder = drug_perturbation(root / "near_duplicate_dose")
+    data = json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
+    data["prediction_id"] = "fixture-drug-exposure-near-dose"
+    data["synthetic_note"] = "Invented small-molecule exposure at a near-identical dose."
+    data["perturbation"]["drug_concentration"] = 0.5000001
+    return _manifest(folder, data)
+
+
+def drug_perturbation_twin(root: Path) -> Path:
+    """``drug_perturbation`` again, with a different id and one token moved.
+
+    Every field in the comparison protocol's recorded-condition list is identical, and a
+    chemical perturbation is the only kind that records a concentration *and* a duration, so
+    this pair is what a fully matched recorded-condition set looks like. The moved token keeps
+    the two artifacts from being one identity.
+    """
+    folder = drug_perturbation(root / "drug_twin")
+    data = json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
+    data["prediction_id"] = "fixture-drug-exposure-twin"
+    data["synthetic_note"] = "Invented small-molecule exposure; a twin of the first."
+    data["signed_tokens"] = _tokens(
+        [("CDKN1A", "up"), ("TP53", "up"), ("WDR43", "down"), ("NOP56", "down")]
+    )
+    return _manifest(folder, data)
+
+
+def other_decoder_identity(root: Path) -> Path:
+    """``lfc_perturbation``'s twin, decoded by a different decoder at a different revision.
+
+    Everything else recorded is identical, so a comparison between the two isolates the
+    decoder: numbers from two decoders are not on one scale, whatever their representation
+    strings say.
+    """
+    folder = lfc_perturbation(root / "other_decoder")
+    data = json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
+    data["prediction_id"] = "fixture-lfc-other-decoder"
+    data["synthetic_note"] = "Invented log2 fold changes from a second invented decoder."
+    data["decoder"] = {
+        "name": "synthetic/test-decoder-mk2",
+        "revision": "3" * 40,
+        "files_sha256": {},
+        "baseline_description": "Invented: values are already fold changes.",
+    }
+    return _manifest(folder, data)
+
+
 def _comparison_fixture(
     root: Path, name: str, pid: str, note: str, pairs, cell_line="K562"
 ) -> Path:
@@ -804,6 +857,9 @@ BUILDERS = {
     "compare_disjoint": compare_disjoint,
     "compare_short": compare_short,
     "compare_other_cell_line": compare_other_cell_line,
+    "drug_near_duplicate_dose": drug_near_duplicate_dose,
+    "drug_perturbation_twin": drug_perturbation_twin,
+    "other_decoder_identity": other_decoder_identity,
     "corrupted_checksum": corrupted_checksum,
     "incompatible_dimensions": incompatible_dimensions,
     "pickled_gene_array": pickled_gene_array,
@@ -825,6 +881,9 @@ VALID_FIXTURES = (
     "compare_disjoint",
     "compare_short",
     "compare_other_cell_line",
+    "drug_near_duplicate_dose",
+    "drug_perturbation_twin",
+    "other_decoder_identity",
 )
 #: Every artifact this module can build is a synthetic fixture. Stand-ins for a genuinely
 #: imported artifact -- valid and *not* marked synthetic -- are test infrastructure and live

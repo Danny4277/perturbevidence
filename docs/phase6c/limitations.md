@@ -82,3 +82,43 @@ In order, each blocking the ones after it for any biological or quantitative use
 Until 1–3 exist, the honest output of this module is what it currently produces: a descriptive
 comparison of two token lists, with the magnitude and directional conclusions unavailable and
 the reasons named.
+
+---
+
+## Corrections, 2026-12-21
+
+Review of the first implementation found six overstatements. They are recorded as dated
+corrections in `docs/phase6c/comparison-protocol.md` (C1–C6) rather than by rewriting the
+protocol, and the limitations above are amended as follows.
+
+* **Top-*k* has no single depth when the lists are unequal.** The overlap is taken between
+  each list's own first *k*, so the prefixes may differ in length; both lengths are now
+  reported and no "effective *k*" is. An asymmetric overlap can count a symbol deep in the
+  longer prefix that an equal-depth comparison would miss, and a comparison with any such
+  cut-off now carries a limitation saying so.
+* **Amounts are compared as recorded numbers.** Comparing them after display formatting made
+  0.5 uM and 0.5000001 uM the same concentration. An amount with no recorded unit is
+  `partial` and cannot establish a match.
+* **An unrecorded genetic duration is unknown, not inapplicable.** Only a drug concentration
+  is inapplicable to a genetic perturbation. Two genetic predictions therefore cannot reach
+  the matched class, because neither records how long after transduction it applies. This is
+  a real gap in the metadata, not a defect in the comparison.
+* **"Matched conditions" asserts only that the listed fields match.** It is not independently
+  established experimental reproducibility, and it says nothing about conditions nobody
+  recorded.
+* **Three of the reference run's fields were understated and are now read from its provenance
+  sidecar**: the control cell's barcode is recorded; the model revision is documented in the
+  source notebook and not verifiable from the run files; the generation settings are partial.
+  A documented or partial value can show that two predictions differ but never that they
+  match, so no comparison involving the reference run reaches the matched class. The
+  reference run's organism is still unrecorded, the sidecar is read and never written, and no
+  manifest was manufactured for that run.
+* **Decoded values in an artifact are not a quantity the schema represents.** Absolute
+  expression with no baseline never reaches this comparison at all; the requirement now says
+  which side's values were lost. Decoder name and revision are now checked as the protocol
+  always required. Every quantitative magnitude comparison remains unavailable in this phase,
+  and biological directional agreement remains unavailable in every case.
+* **Invalid input is refused rather than absorbed.** The configuration is validated in the
+  library; an invalid or repeated cut-off raises; a token list with a repeated symbol, a
+  repeated rank, a rank below 1 or a non-token entry raises. An undefined metric still
+  returns with its kind and reason, and the two remain distinct.
