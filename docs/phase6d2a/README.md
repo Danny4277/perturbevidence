@@ -57,6 +57,11 @@ publication (Grabski et al., *Cell* 2026, `10.1016/j.cell.2026.09.017`; preprint
   perturbation screen — of which the first two are pre-existing. GWPS is obtained "from Figshare
   with accession number 20029387", which is the Replogle 2022 release: CellGemma's *Nadig &
   Replogle* training family, and the same release this project used in Phases 3 and 4.
+* **Criterion 3 is unresolved, not satisfied.** Frozen protocol line 88 requires CRISPRi knockdown
+  *of the predicted target* by the same mechanism, and only one half is established. The mechanism is
+  compatible — a dCas9-based CRISPRi pool read out by direct-capture Perturb-seq — but the predicted
+  target MYC is not documented in this screen, so the target half is unresolved and criterion 3 is
+  recorded as unresolved rather than as satisfied.
 * **Criterion 5 fails.** No independent biological replicate of this screen is documented anywhere.
   The paper's own words place its replication at guide level — "our dictionary included Perturb-seq
   data from 4 different independent gRNA" — and the methods describe one guide pool, one
@@ -84,10 +89,13 @@ publication (Grabski et al., *Cell* 2026, `10.1016/j.cell.2026.09.017`; preprint
   caution of criterion 1 in concrete form.
 
 **Missing screening metadata is not deferred to analysis time.** Frozen §10.1 decides screening
-*before a file is opened as evidence*, and §1 sends to §10's inconclusive branch only a shortfall
-that the data later reveals. A criterion the documentation never states is a **screening failure**,
-not an analysis-time finding; the two are not interchangeable, and treating an absent replicate
-statement as something to check later would invert the protocol.
+*before a file is opened as evidence*: every mandatory §1 criterion must be established from the
+documentation first, and a mandatory criterion that **cannot be evaluated** from it gives the
+screening outcome **`not run`**, exactly as a documented failure does. The analysis-time
+**`inconclusive`** branch of §10.2 is reserved for a shortfall revealed while analysing a dataset
+that was already eligible on every mandatory criterion. The two are not interchangeable in either
+direction, and treating an absent replicate statement as something to check once the file is open
+would invert the protocol.
 
 ## Documents
 

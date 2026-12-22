@@ -117,7 +117,7 @@ resolvable for the prediction it would be compared against, unless the maintaine
 |---|---|---|
 | 1 Independence | **Partly** | No published fine-tuning cutoff; holdout membership unpublished; two pretraining aggregators |
 | 2 Cell line | Yes | — |
-| 3 CRISPRi mechanism | Yes | Interference, knockout and Cas12a suppression are distinguishable from abstracts |
+| 3 CRISPRi knockdown **of the predicted target** | Mechanism **yes**; target **only where the dataset names it** | Frozen protocol line 88 requires both halves, and they are assessable to different degrees. The *mechanism* — interference versus knockout versus Cas12a suppression — is usually distinguishable from an abstract. The *predicted target* is a separate requirement: criterion 3 is satisfied only where the documentation states that the predicted target itself was perturbed by that mechanism. A compatible mechanism with an undocumented target leaves criterion 3 **unresolved**, and an explicitly absent target makes it **fail** |
 | 4 Non-targeting controls | Usually | Counts often absent from catalogue metadata |
 | 5 ≥ 2 biological replicates | **Rarely** | The binding constraint; deposited metadata usually cannot distinguish biological from technical replication |
 | 5b ≥ 50 other targets per replicate | Scale yes, **per replicate rarely** | Union-level counts are documented; per-replicate counts are not |
@@ -128,10 +128,19 @@ resolvable for the prediction it would be compared against, unless the maintaine
 | Knockdown efficiency | Sometimes | Often only as a guide-abundance proxy |
 | ≥ 30 cells per aggregate | Rarely as documented | Usually a file-level property |
 
-Nothing in this table is a reason to change the protocol. Several rows are reasons to expect that a
-candidate, if one is ever found, will reach a **screening decision** on only part of the list and
-leave the rest to §10's analysis-time branch — which is precisely how §1 says the two paths are to
-be kept apart.
+Nothing in this table is a reason to change the protocol, and nothing in it licenses a partial
+screening pass. **Every mandatory §1 screening criterion must be established from the candidate's own
+documentation before the dataset is opened as evidence.** A mandatory criterion that cannot be
+evaluated from that documentation does not pass, is not deferred and is not left for the file to
+settle: under frozen §10.1 its screening outcome is **`not run`**, exactly as a criterion that is
+documented and fails. The analysis-time outcome **`inconclusive`** is reserved for a shortfall
+revealed while analysing a dataset that was **already eligible on every mandatory criterion** — the
+§10.2 list: fewer than two replicates carrying a defined leave-one-out comparator once the data is
+read, no measured residual, gene mapping below §4's 60% floor, fewer than 30 cells behind the
+aggregate after the published filters, a direction-uncertain fraction above 25%, or an empty jointly
+scored comparison set. The rows above therefore predict **`not run`** for most candidates, not a
+deferred screening pass, and the two outcomes are not interchangeable in either direction. This is
+the same reading as §2's closing note below.
 
 ## 2. Execution feasibility and cost
 
