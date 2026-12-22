@@ -195,8 +195,10 @@ def _checked_tokens(tokens, side: str) -> tuple[RankedToken, ...]:
         if token.direction not in ("up", "down"):
             raise ComparisonError(
                 f"the {side} token list gives {token.symbol} the direction "
-                f"{token.direction!r}; a signed token is 'up' or 'down', and anything else "
-                "would be counted as neither identical nor opposite without saying so"
+                f"{token.direction!r}; a signed token is 'up' or 'down'. Anything else was "
+                "counted as opposite, because opposite signs are the remainder of the shared "
+                "genes after the identical ones, so an unrecognised direction was reported "
+                "as a disagreement the data never recorded"
             )
         if isinstance(token.rank, bool) or not isinstance(token.rank, int):
             raise ComparisonError(

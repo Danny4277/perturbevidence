@@ -330,8 +330,14 @@ none does. A concentration is now inapplicable only where the recorded kind sett
 ### C10. Signed-token validation covers the sign and the symbol's type
 
 C6 refused malformed ranks and duplicate symbols but accepted any `direction` and any `symbol`.
-A direction outside `up`/`down` would be counted as neither identical nor opposite, so the two
-counts would quietly stop adding up to the shared total; a symbol that is not text would be
-compared against gene symbols and silently never match. Both are now refused through
-`ComparisonError`, like every other invalid input, at the metric function itself and not only
-through a selection.
+A direction outside `up`/`down` was **misclassified as opposite**, not left out of both counts:
+identical signs are counted where the two directions are equal and opposite signs are the
+remainder of the shared genes, so the counts always summed to the shared total and an
+unrecognised direction was reported as a disagreement the data never recorded. A symbol that is
+not text would be compared against gene symbols and silently never match. Both are now refused
+through `ComparisonError`, like every other invalid input, at the metric function itself and not
+only through a selection.
+
+*Corrected 2026-12-22: this entry first described the defect as the two counts failing to sum.
+They did sum; the error was a misclassification. The rejection itself is unchanged and was
+already tested.*
