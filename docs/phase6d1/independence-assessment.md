@@ -7,8 +7,10 @@ read-only, for metadata, and nothing was copied into this repository.
 ## Short answer
 
 **No.** Every measurement available on this machine or previously assessed belongs to a family
-CellGemma's model card lists as perturbation fine-tuning data, and the one local K562 file does
-not contain the reference prediction's perturbation at all. Independent validation needs a
+CellGemma's model card lists as perturbation fine-tuning data. **Exactly one local file records
+K562** as its cell type, and it does not contain the reference prediction's perturbation at all;
+a second file whose published provenance is K562 records `A549` instead, which is an unresolved
+discrepancy and not a confirmed K562 file. Independent validation needs a
 dataset this project does not have, and acquiring one needs separate authorization
 ([request](#7-request-for-separate-authorization)).
 
@@ -29,14 +31,18 @@ screen.
 
 Four findings follow, and each is a blocker on its own:
 
-1. **No MYC row anywhere.** Neither K562 file contains a `MYC` condition. The reference
-   prediction is a CRISPRi knockdown of MYC, so these files cannot evaluate it — not even as
-   the training-family consistency check Phase 4 already ran.
+1. **One confirmed K562 file, and no MYC row in it.** `replogle_k562.h5ad` is the only local
+   file whose recorded cell type is K562. `norman.h5ad` is published as a K562 screen but
+   records `A549`, so it is a file of **unresolved** cell type, not a second confirmed K562 one;
+   `replogle_rpe1.h5ad` is RPE1. Neither of the two files whose conditions were listed —
+   `replogle_k562.h5ad` and `norman.h5ad` — contains a `MYC` condition. The reference prediction
+   is a CRISPRi knockdown of MYC, so none of these files can evaluate it — not even as the
+   training-family consistency check Phase 4 already ran.
 2. **All three are training family.** Replogle K562 and RPE1 are the *Nadig & Replogle
    Perturb-seq* family the model card lists; Norman is the listed *Norman CRISPRa* dataset.
    Independence fails before any other criterion is considered.
-3. **The gene panel is a 5,000-gene highly-variable subset**, against a model vocabulary
-   observed at 18,238 genes. Even with a matching perturbation, much of a full-length
+3. **The gene panel is a 5,000-gene highly-variable subset**, against the committed
+   18,238-symbol decoder gene order. Even with a matching perturbation, much of a full-length
    prediction would likely be unmeasurable, and absence in the panel could not be distinguished
    from absence in the prediction. **Panel size alone does not establish this, and is not a
    coverage figure**: a count of measured genes says nothing about whether *these* predicted
@@ -92,7 +98,7 @@ dataset's own documentation, not from how well it agrees with a prediction.
 | 5 | **Appropriate controls** | Non-targeting guide controls from the same experiment and batch, with their count recorded | **unresolved** |
 | 6 | **Experimental replicates** | Independent biological replicates, so uncertainty is estimated across replicates rather than across genes within one experiment | **unresolved**, and the hardest: most public Perturb-seq releases provide one experiment per perturbation |
 | 7 | **Compatible expression normalization** | The published normalization read from the paper and reproducible from the raw counts. Required because the model's own units are **unknown** (see the evidence audit, §2.6) |  **unresolved** |
-| 8 | **Gene identifier and vocabulary coverage** | Ensembl IDs present, mappable to the model's symbols at a recorded rate, over a panel broad enough that non-measurement is distinguishable from non-prediction | **unresolved** |
+| 8 | **Gene identifier and vocabulary coverage** | Ensembl IDs present, mappable at a recorded rate into the committed 18,238-symbol **decoder gene order** (`benchmarks/gpu_reference/genes.npy`, checksum verified), over a panel broad enough to clear the protocol's 10,000-gene floor | **unresolved for a candidate** (none exists), but the **denominator is now settled**: the decoder gene order. Whether that order is the generative vocabulary remains unknown, so non-measurement still cannot be distinguished from inability to emit |
 | 9 | **Perturbation efficiency** | Recorded on-target knockdown (the Replogle MYC row measured `fold_expr` 0.779 — a partial knockdown, while the prompt says only "knockdown"). Without it, prediction and measurement are not matched on dose | **unresolved** |
 | 10 | **Perturbation duration** | Time from transduction to readout, recorded on both sides. Phase 6C left this unrecorded for every prediction in the registry, which is why two genetic predictions cannot reach its matched class | **unresolved on the prediction side as well** |
 
@@ -137,9 +143,10 @@ Partly, and the distinction matters for Phase 6D.2 scoping:
    impossible from local data.
 3. **The model's units and normalization are unknown**, so no quantitative decoder validation
    can be defined, let alone run.
-4. **The gene vocabulary is not recorded**, so coverage cannot be computed exactly, and the
-   protocol's 10,000-gene panel criterion has no denominator — an unresolved execution
-   prerequisite ([protocol §1.1](biological-evaluation-protocol.md)), not a threshold to relax.
+4. **The generative gene vocabulary is not recorded**, so a gene's absence from a prediction
+   cannot be read as inability to emit. The 10,000-gene criterion itself is **no longer
+   blocked**: the committed decoder gene order supplies its denominator
+   ([protocol §1.1](biological-evaluation-protocol.md)), and the threshold stands unchanged.
 5. **Biological replicates are scarce** in public perturbation screens, so even an independent
    dataset may not support replicate-level uncertainty.
 6. **The decoder direction caveat is unresolved** (signs collapse in the lower half of a

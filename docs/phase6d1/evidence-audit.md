@@ -142,10 +142,11 @@ documentation quoted in this repository), **derived** (measured here from record
 | Question | Status |
 |---|---|
 | Out-of-vocabulary or malformed tokens in the full-length prediction | **derived**: 0 of 512 entries |
-| The full gene vocabulary, as a list, recorded anywhere in this repository | **unknown**. Phase 3 recorded a vocabulary size of 18,238 genes from the model's own files at assessment time; the list itself is not committed, and the artifact manifest schema has no vocabulary field (a Phase 6C limitation) |
+| The **decoder output gene order**, as a list | **recorded** — `benchmarks/gpu_reference/genes.npy`, sha256 `c88e6495…` matching `provenance.json`, shape `(18238,)` `<U14`, **18,238 unique symbols**, no blanks, index-aligned with the committed `k562_baseline.npy` `(18238,)` `float32`. All 25 reference entries and all 507 distinct full-length prediction genes are present in it; none is absent |
+| The **generative model's** gene vocabulary — the gene tokens the language model can emit | **unknown**, and **not** given by the decoder gene order. No committed artifact enumerates it and none maps decoder index space to token space; a decoder can be fitted on one panel while the model tokenizes another. Both observed predictions lying inside the decoder order is *consistent with* equality and is *not evidence of* it. The artifact manifest schema has no vocabulary field (a Phase 6C limitation) |
 | Identifier namespace of the tokens | **recorded as symbols** in every artifact; no Ensembl mapping is recorded |
 | Symbol-version drift against measured data | **derived**: 995 measured symbols did not match by exact symbol in the Phase 3 assessment (e.g. `AARS` vs `AARS1`) |
-| A symbol absent from a prediction versus one the model could not emit | **unknown, and unknowable without the vocabulary**. Every set metric in Phase 6C inherits this |
+| A symbol absent from a prediction versus one the model could not emit | **unknown, and unknowable without the generative vocabulary** — the decoder gene order does not settle it. Every set metric in Phase 6C inherits this |
 
 ### 2.6 Decoder inputs, units, normalization and output representation
 

@@ -50,7 +50,8 @@ changes the storage and compute picture and should be flagged during discovery, 
 | `anndata` / `scanpy` | **not installed** | only if a candidate needs AnnData-specific handling; prefer plain `h5py`, which was sufficient for the local inspection |
 | CellGemma at the pinned revision `6212145e0131d3744171739ea5232afc6aaa7c76` | **not needed** | no new prediction is generated; the evaluated prediction already exists in `benchmarks/phase3/long8192_mps/` with recorded token IDs |
 | The `k562` decoder at its recorded revision and checksums | **not needed for E1** | E1 scores token signs. The decoder enters only in E2, which is blocked |
-| The model's gene vocabulary as an enumerated list, with the checksums of the files it came from | **not available** | the denominator of the protocol's 10,000-gene panel criterion ([protocol §1.1](biological-evaluation-protocol.md)). An unresolved execution prerequisite: until it exists, that criterion cannot be evaluated and the outcome is *not run* |
+| `benchmarks/gpu_reference/genes.npy` — the **decoder output gene order**, 18,238 unique symbols at the checksum `provenance.json` records | **already committed** | the denominator of the protocol's 10,000-gene panel criterion ([protocol §1.1](biological-evaluation-protocol.md)). The count is evaluable against it, and every such count is reported as *mapping into the decoder gene order* |
+| The **generative model's** gene vocabulary as an enumerated list, with the checksums of the files it came from | **not available** | distinguishing a gene the model could not emit from one it did not emit. Still blocked; **no download is authorized** to obtain it, and the decoder gene order is not assumed to be it |
 
 **The key scoping fact: Phase 6D.2 needs no model inference.** The prediction is already
 committed. The experiment is a comparison between a stored token list and a measured matrix.
@@ -108,20 +109,27 @@ Each step stops if its check fails, and no later step may change an earlier one'
    model card lists, with the evidence, the publication date *and* the deposition date, and a
    check of whether any listed aggregator re-releases the same cells. The publication date alone
    does not settle it. Stop if it fails.
-4. **Record eligibility** against protocol §1, field by field, including replicate count,
-   control count, knockdown efficiency and gene-panel size. Stop if any exclusion applies, and
-   stop equally if a criterion **cannot be evaluated** — the panel criterion cannot be, while
-   the vocabulary denominator of protocol §1.1 is unresolved, and that is a *not run*, not an
-   admission on panel size alone.
+4. **Record screening eligibility** against protocol §1 and §10.1, field by field, from the
+   candidate's own documentation: replicate count, targeting-perturbation count per replicate
+   (§1-5b), control count, knockdown efficiency, cell count, and the number of measured genes
+   mapping into the committed decoder gene order. Stop if any exclusion applies, or if a
+   criterion cannot be evaluated from the documentation at all. Analysis-time shortfalls found
+   later are §10.2 inconclusive findings, not retroactive screening failures.
 5. **Download and checksum** the file; record the licence; keep it out of the repository.
 6. **Build the measured reference** per protocol §3, including the leave-one-out mean shift,
    with no input from the prediction.
 7. **Map genes** per §4 and freeze the scored gene set per §5, reporting every count, before
    any metric is computed.
-8. **Compute E1** — the primary endpoint, then the secondary endpoints, then all four baseline
-   families and both randomization nulls, on that same scored set, with the shipped-baseline
-   improvement taken on the jointly scored, non-abstaining genes and the abstentions tabulated
-   separately. Label every number **external proxy agreement**, per protocol §0.2.
+8. **Compute E1 on its own scored sets, never on one merged set.** In order: (a) the §8.1
+   consensus-filtered primary endpoint on the §5 scored set, against the aggregated measured
+   residual; (b) each secondary endpoint on **its own** scored set — the control-relative
+   endpoint rebuilds the §5 exclusions on its own quantity — with its own denominator; (c) the
+   baseline families and both randomization nulls on the §8.1 set, with the shipped-baseline
+   improvement taken only on the **jointly scored, non-abstaining** comparison set and
+   abstentions tabulated separately; (d) the §8.2 replicate-level robustness analysis on each
+   replicate's **own** eligible genes and **own** comparison set, with no cross-replicate
+   inclusion rule and no pooling. Do **not** report §8.1 per-replicate figures as consistency
+   (§8.3). Label every number **external proxy agreement**, per protocol §0.2.
 9. **Report the outcome** against the pre-declared success, failure, inconclusive and not-run
    conditions of §10, in that section's fixed precedence — an eligibility or uncertainty failure
    outranks any metric already computed — without changing them.

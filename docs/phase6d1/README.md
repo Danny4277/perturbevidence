@@ -8,15 +8,20 @@ prediction artifact, benchmark, production default, prompt or cache identity.
 cannot be established from anything this project has. Every measurement available — the
 previously assessed Replogle 2022 release and three preprocessed files already on this machine
 — belongs to a family CellGemma's model card lists as perturbation fine-tuning data, and the
-one local K562 file contains no MYC perturbation at all, so it cannot even repeat Phase 4's
-training-family consistency check.
+single local file whose recorded cell type is K562 contains no MYC perturbation at all, so it
+cannot even repeat Phase 4's training-family consistency check. (A second file is published as
+K562 but records `A549`; it is of unresolved provenance, not a confirmed K562 file.)
 
-**Protocol amendment, 2026-12-22 (pre-data).** The frozen protocol carries a dated amendment
-(§11) correcting thirteen methodological points — chiefly that a residual direction is **not**
-invariant under a monotone rescaling, and that E1 is therefore **external proxy agreement**
-rather than validation of the model-defined direction. No candidate dataset has been identified,
-no data file has been opened as evidence and no outcome has been computed, so the corrections
-are methodological, not outcome-driven. The E1 / E2 separation stands and **E2 remains blocked**.
+**Protocol amendments, 2026-12-22 (both pre-data).** The frozen protocol carries two dated
+amendments. The **first** (§11, thirteen entries) corrects chiefly that a residual direction is
+**not** invariant under a monotone rescaling, and that E1 is therefore **external proxy
+agreement** rather than validation of the model-defined direction. The **second** (§12, seven
+entries) separates a circular replicate-consistency check into a consensus-filtered primary
+analysis and a replicate-level robustness analysis, with a worked counterexample; reconciles the
+vocabulary evidence against this repository's committed `genes.npy`; and separates screening
+conditions from analysis-time findings. No candidate dataset has been identified, no data file
+has been opened as evidence and no outcome has been computed or seen, so both are methodological,
+not outcome-driven. The E1 / E2 separation stands and **E2 remains blocked**.
 
 | Document | What it contains |
 |---|---|
@@ -50,9 +55,12 @@ generalizes to nothing. Only the fourth separates those cases.
 2. No local file contains the reference perturbation.
 3. The model's units and normalization are unknown, so quantitative decoder validation cannot
    even be defined.
-4. The gene vocabulary is not recorded, so coverage cannot be computed exactly — and the
-   protocol's 10,000-gene panel criterion has no denominator, which makes it an unresolved
-   execution prerequisite rather than a threshold to relax (protocol §1.1).
+4. The **generative** gene vocabulary is not recorded, so a gene's absence from a prediction
+   cannot be read as inability to emit. The committed `genes.npy` is the **decoder output gene
+   order** — 18,238 unique symbols, checksum verified — which does give the protocol's
+   10,000-gene criterion a denominator, so that threshold is evaluable against the decoder gene
+   order and stands unchanged; the interpretation of absence is what remains blocked
+   (protocol §1.1).
 5. The model's token sign is defined against an averaged, clipped baseline, so its direction is
    **not** invariant under a monotone rescaling (protocol §0.1), and the measured comparator is
    not shown to be the same quantity (§3.7). E1 is therefore **external proxy agreement**, not
