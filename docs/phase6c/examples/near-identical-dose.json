@@ -1,0 +1,667 @@
+{
+  "comparison_version": "prediction-comparison-v2",
+  "protocol": "docs/phase6c/comparison-protocol.md",
+  "configuration": {
+    "top_k": [
+      5,
+      10,
+      25
+    ],
+    "small_sample_shared": 5
+  },
+  "metric_definitions": {
+    "jaccard_similarity": "|shared symbols| / |union of symbols|; undefined when both lists are empty.",
+    "top_k_overlap": "Symbols shared between each list's own first k by rank, over a denominator of min(k, len(left), len(right)). Each prefix is cut at k or at its list's own length, so the two prefixes may differ in length; both lengths are reported, the shorter list is never padded, and there is no single effective k when they differ.",
+    "signed_token_agreement": "Among shared symbols, how many carry the same sign in both lists and how many carry opposite signs. A string comparison, not a biological claim.",
+    "rank_differences": "For each shared symbol, right rank minus left rank, each rank taken within its own full list.",
+    "mean_absolute_rank_difference": "Mean of |right rank - left rank| over shared symbols; undefined when none are shared.",
+    "spearman_rank_correlation": "Pearson correlation of the two within-shared rank orderings; defined for at least two shared genes, reported with that count, and with no significance test.",
+    "biological_directional_agreement": "Never reported. See its reason field.",
+    "establishment": "Per comparability value: recorded (in a checksummed manifest, or a committed run's files and provenance sidecar), documented (a source note asserts it and nothing here can check it against the run), partial, not_recorded or not_applicable. Only recorded and not_applicable values can establish that two fields match; any value can establish that they differ."
+  },
+  "left": {
+    "prediction_id": "fixture-drug-exposure",
+    "label": "SYNTHETIC \u2014 small-molecule inhibition of JQ1 (BRD4 inhibitor), HepG2",
+    "origin": "artifact",
+    "identity": "8c39e813061a19d6ec8c59d552d116c1c976a7acb7ac9a6fb8bd0bc131983e02",
+    "cache_digest": "9008167cc86ef1e5f773074d3c8a1bf7",
+    "synthetic": true,
+    "synthetic_note": "Invented small-molecule exposure.",
+    "token_count": 4,
+    "ranked_tokens": [
+      "+TP53",
+      "+CDKN1A",
+      "-WDR43",
+      "-NOP56"
+    ],
+    "decoded_values_available": true,
+    "schema_quantity": {
+      "field": "residual",
+      "label": "expression minus recorded baseline (residual)",
+      "represented_in_schema": true
+    },
+    "direction_reference": "Invented zero baseline.",
+    "direction_reference_known": true,
+    "experimental_context": {
+      "cell_line": "HepG2",
+      "dataset": "synthetic fixture dataset",
+      "perturbation_type": "small-molecule inhibition",
+      "perturbation_target": "JQ1 (BRD4 inhibitor)",
+      "perturbation_prompt": "not recorded",
+      "cell_index": -1,
+      "modality_sources": [],
+      "notes": "SYNTHETIC FIXTURE \u2014 not a real prediction. Invented small-molecule exposure. small-molecule inhibition of JQ1 (BRD4 inhibitor) at 0.5 uM for 6 hours. Organism: human. Control cell id: DMSO-control-7. Decoded values are expression. Invented vehicle control, named rather than indexed. Synthetic fixture: the prediction is invented and supports no scientific claim."
+    },
+    "provenance": {
+      "source": "precomputed",
+      "run_dir": "drug_perturbation",
+      "model_id": "synthetic/test-model",
+      "accelerator": "not recorded",
+      "framework": "not recorded",
+      "decoding": "greedy",
+      "max_new_tokens": 50,
+      "source_commit": null,
+      "modified_since_commit": null,
+      "file_sha256": {
+        "genes.npy": "d789f2491ff329d6e3bbae4004c6708e355806d5fa697c26ed681132f1f466fb",
+        "decoded_values.npy": "6a68b6461f0ccfca0e1221d34f7297c4cdf0d8299d8a2c8677900de71f469aa0",
+        "baseline.npy": "1d8162890545e6448c2cb5c317e574cf6d3403f98a74ce782cc689ef2007b64b"
+      }
+    },
+    "comparability_fields": {
+      "organism": {
+        "value": "human",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "cell_line": {
+        "value": "HepG2",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "dataset": {
+        "value": "synthetic fixture dataset",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "control_cell": {
+        "value": "DMSO-control-7",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "perturbation_kind": {
+        "value": "chemical",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "perturbation_type": {
+        "value": "small-molecule inhibition",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "perturbation_target": {
+        "value": "JQ1 (BRD4 inhibitor)",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "drug_concentration": {
+        "value": "0.5 uM",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "exposure_duration": {
+        "value": "6.0 hours",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "model_name": {
+        "value": "synthetic/test-model",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "model_revision": {
+        "value": "0000000000000000000000000000000000000000",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "decoding": {
+        "value": "greedy",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "generation_settings": {
+        "value": "{\"max_new_tokens\": 50}",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "gene_vocabulary": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      },
+      "decoded_values_representation": {
+        "value": "expression",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "decoder_name": {
+        "value": "synthetic/test-decoder-hepg2",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "decoder_revision": {
+        "value": "2222222222222222222222222222222222222222",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "baseline_semantics": {
+        "value": "Invented zero baseline.",
+        "establishment": "recorded",
+        "note": ""
+      }
+    },
+    "scientific_limitations": [
+      "Synthetic fixture: the prediction is invented and supports no scientific claim."
+    ]
+  },
+  "right": {
+    "prediction_id": "fixture-drug-exposure-near-dose",
+    "label": "SYNTHETIC \u2014 small-molecule inhibition of JQ1 (BRD4 inhibitor), HepG2",
+    "origin": "artifact",
+    "identity": "4df3c92ea892916fa6bad564f41c4206397605fb1aced250f27990516ab7777b",
+    "cache_digest": "1004a4a3f2470cbe747dee0940c392f5",
+    "synthetic": true,
+    "synthetic_note": "Invented small-molecule exposure at a near-identical dose.",
+    "token_count": 4,
+    "ranked_tokens": [
+      "+TP53",
+      "+CDKN1A",
+      "-WDR43",
+      "-NOP56"
+    ],
+    "decoded_values_available": true,
+    "schema_quantity": {
+      "field": "residual",
+      "label": "expression minus recorded baseline (residual)",
+      "represented_in_schema": true
+    },
+    "direction_reference": "Invented zero baseline.",
+    "direction_reference_known": true,
+    "experimental_context": {
+      "cell_line": "HepG2",
+      "dataset": "synthetic fixture dataset",
+      "perturbation_type": "small-molecule inhibition",
+      "perturbation_target": "JQ1 (BRD4 inhibitor)",
+      "perturbation_prompt": "not recorded",
+      "cell_index": -1,
+      "modality_sources": [],
+      "notes": "SYNTHETIC FIXTURE \u2014 not a real prediction. Invented small-molecule exposure at a near-identical dose. small-molecule inhibition of JQ1 (BRD4 inhibitor) at 0.5 uM for 6 hours. Organism: human. Control cell id: DMSO-control-7. Decoded values are expression. Invented vehicle control, named rather than indexed. Synthetic fixture: the prediction is invented and supports no scientific claim."
+    },
+    "provenance": {
+      "source": "precomputed",
+      "run_dir": "drug_perturbation",
+      "model_id": "synthetic/test-model",
+      "accelerator": "not recorded",
+      "framework": "not recorded",
+      "decoding": "greedy",
+      "max_new_tokens": 50,
+      "source_commit": null,
+      "modified_since_commit": null,
+      "file_sha256": {
+        "genes.npy": "d789f2491ff329d6e3bbae4004c6708e355806d5fa697c26ed681132f1f466fb",
+        "decoded_values.npy": "6a68b6461f0ccfca0e1221d34f7297c4cdf0d8299d8a2c8677900de71f469aa0",
+        "baseline.npy": "1d8162890545e6448c2cb5c317e574cf6d3403f98a74ce782cc689ef2007b64b"
+      }
+    },
+    "comparability_fields": {
+      "organism": {
+        "value": "human",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "cell_line": {
+        "value": "HepG2",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "dataset": {
+        "value": "synthetic fixture dataset",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "control_cell": {
+        "value": "DMSO-control-7",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "perturbation_kind": {
+        "value": "chemical",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "perturbation_type": {
+        "value": "small-molecule inhibition",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "perturbation_target": {
+        "value": "JQ1 (BRD4 inhibitor)",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "drug_concentration": {
+        "value": "0.5000001 uM",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "exposure_duration": {
+        "value": "6.0 hours",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "model_name": {
+        "value": "synthetic/test-model",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "model_revision": {
+        "value": "0000000000000000000000000000000000000000",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "decoding": {
+        "value": "greedy",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "generation_settings": {
+        "value": "{\"max_new_tokens\": 50}",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "gene_vocabulary": {
+        "value": "not recorded",
+        "establishment": "not_recorded",
+        "note": ""
+      },
+      "decoded_values_representation": {
+        "value": "expression",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "decoder_name": {
+        "value": "synthetic/test-decoder-hepg2",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "decoder_revision": {
+        "value": "2222222222222222222222222222222222222222",
+        "establishment": "recorded",
+        "note": ""
+      },
+      "baseline_semantics": {
+        "value": "Invented zero baseline.",
+        "establishment": "recorded",
+        "note": ""
+      }
+    },
+    "scientific_limitations": [
+      "Synthetic fixture: the prediction is invented and supports no scientific claim."
+    ]
+  },
+  "classification": {
+    "class": "cross_context",
+    "reason": "Recorded conditions differ in: drug_concentration. That is the only field in the list that is unmatched. It is still not a one-factor design: the conditions nobody records are unchecked, so a difference between the two token lists cannot be attributed to this field either. A matched pair differing in exactly one recorded condition, with everything else recorded and equal, is a Phase 6D prerequisite."
+  },
+  "context_differences": [
+    {
+      "field": "organism",
+      "left": "human",
+      "right": "human",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": "Recorded only in an artifact manifest's biological context. The committed reference run's provenance sidecar records no organism, so it is unknown rather than assumed."
+    },
+    {
+      "field": "cell_line",
+      "left": "HepG2",
+      "right": "HepG2",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "dataset",
+      "left": "synthetic fixture dataset",
+      "right": "synthetic fixture dataset",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "control_cell",
+      "left": "DMSO-control-7",
+      "right": "DMSO-control-7",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "perturbation_kind",
+      "left": "chemical",
+      "right": "chemical",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "perturbation_type",
+      "left": "small-molecule inhibition",
+      "right": "small-molecule inhibition",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "perturbation_target",
+      "left": "JQ1 (BRD4 inhibitor)",
+      "right": "JQ1 (BRD4 inhibitor)",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "drug_concentration",
+      "left": "0.5 uM",
+      "right": "0.5000001 uM",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "differ",
+      "note": ""
+    },
+    {
+      "field": "exposure_duration",
+      "left": "6.0 hours",
+      "right": "6.0 hours",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "model_name",
+      "left": "synthetic/test-model",
+      "right": "synthetic/test-model",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "model_revision",
+      "left": "0000000000000000000000000000000000000000",
+      "right": "0000000000000000000000000000000000000000",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "decoding",
+      "left": "greedy",
+      "right": "greedy",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "generation_settings",
+      "left": "{\"max_new_tokens\": 50}",
+      "right": "{\"max_new_tokens\": 50}",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "gene_vocabulary",
+      "left": "not recorded",
+      "right": "not recorded",
+      "left_establishment": "not_recorded",
+      "right_establishment": "not_recorded",
+      "status": "unknown",
+      "note": "The manifest schema has no field for the gene vocabulary, so this is unknown for every prediction. A symbol missing from one list cannot be told from one that prediction could not emit."
+    },
+    {
+      "field": "decoded_values_representation",
+      "left": "expression",
+      "right": "expression",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "decoder_name",
+      "left": "synthetic/test-decoder-hepg2",
+      "right": "synthetic/test-decoder-hepg2",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "decoder_revision",
+      "left": "2222222222222222222222222222222222222222",
+      "right": "2222222222222222222222222222222222222222",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    },
+    {
+      "field": "baseline_semantics",
+      "left": "Invented zero baseline.",
+      "right": "Invented zero baseline.",
+      "left_establishment": "recorded",
+      "right_establishment": "recorded",
+      "status": "match",
+      "note": ""
+    }
+  ],
+  "metrics": {
+    "left_length": 4,
+    "right_length": 4,
+    "shared_symbols": [
+      "CDKN1A",
+      "NOP56",
+      "TP53",
+      "WDR43"
+    ],
+    "unique_to_left": [],
+    "unique_to_right": [],
+    "shared_count": 4,
+    "jaccard_similarity": {
+      "available": true,
+      "value": 1.0
+    },
+    "top_k_overlap": [
+      {
+        "available": true,
+        "requested_k": 5,
+        "left_prefix_length": 4,
+        "right_prefix_length": 4,
+        "asymmetric_prefixes": false,
+        "denominator": 4,
+        "overlap": 4,
+        "fraction": 1.0,
+        "left_length": 4,
+        "right_length": 4,
+        "shared": [
+          "CDKN1A",
+          "NOP56",
+          "TP53",
+          "WDR43"
+        ],
+        "note": "Both lists are shorter than k=5: each prefix is 4 long and the denominator is 4."
+      },
+      {
+        "available": true,
+        "requested_k": 10,
+        "left_prefix_length": 4,
+        "right_prefix_length": 4,
+        "asymmetric_prefixes": false,
+        "denominator": 4,
+        "overlap": 4,
+        "fraction": 1.0,
+        "left_length": 4,
+        "right_length": 4,
+        "shared": [
+          "CDKN1A",
+          "NOP56",
+          "TP53",
+          "WDR43"
+        ],
+        "note": "Both lists are shorter than k=10: each prefix is 4 long and the denominator is 4."
+      },
+      {
+        "available": true,
+        "requested_k": 25,
+        "left_prefix_length": 4,
+        "right_prefix_length": 4,
+        "asymmetric_prefixes": false,
+        "denominator": 4,
+        "overlap": 4,
+        "fraction": 1.0,
+        "left_length": 4,
+        "right_length": 4,
+        "shared": [
+          "CDKN1A",
+          "NOP56",
+          "TP53",
+          "WDR43"
+        ],
+        "note": "Both lists are shorter than k=25: each prefix is 4 long and the denominator is 4."
+      }
+    ],
+    "signed_token_agreement": {
+      "identical": {
+        "available": true,
+        "value": 4
+      },
+      "opposite": {
+        "available": true,
+        "value": 0
+      },
+      "denominator": 4,
+      "note": "A string comparison of token signs. Not biological directional agreement; see biological_directional_agreement."
+    },
+    "rank_differences": [
+      {
+        "symbol": "CDKN1A",
+        "left_rank": 2,
+        "right_rank": 2,
+        "difference": 0
+      },
+      {
+        "symbol": "NOP56",
+        "left_rank": 4,
+        "right_rank": 4,
+        "difference": 0
+      },
+      {
+        "symbol": "TP53",
+        "left_rank": 1,
+        "right_rank": 1,
+        "difference": 0
+      },
+      {
+        "symbol": "WDR43",
+        "left_rank": 3,
+        "right_rank": 3,
+        "difference": 0
+      }
+    ],
+    "mean_absolute_rank_difference": {
+      "available": true,
+      "value": 0.0
+    },
+    "spearman_rank_correlation": {
+      "available": true,
+      "value": 1.0,
+      "shared_genes": 4,
+      "p_value": null,
+      "note": "No significance test is performed; no p-value is computed."
+    },
+    "biological_directional_agreement": {
+      "available": false,
+      "kind": "not_licensed",
+      "reason": "Not licensed. Biological directional agreement requires each prediction's token semantics to have been independently established -- against held-out measurements or a validated decoder -- and Phase 6B recorded that as blocking: no additional genuine prediction may be activated before its token semantics have been independently established. A manifest asserting a direction reference is not evidence of one, and the committed reference prediction's own sign semantics remain qualified by the unresolved decoder direction caveat. Signed-token agreement is reported instead, and it is a string comparison."
+    }
+  },
+  "quantitative_magnitude_comparison": {
+    "available": false,
+    "kind": "not_licensed",
+    "reason": "Comparability of the decoded numbers is not documented. Unmet requirements: documented units; documented normalization; matched biological and generation conditions.",
+    "requirements": [
+      {
+        "requirement": "decoded values recorded on both sides",
+        "satisfied": true,
+        "detail": "both manifests record decoded values"
+      },
+      {
+        "requirement": "the recorded values reach the prediction schema",
+        "satisfied": true,
+        "detail": "both predictions' decoded values are represented in the schema this comparison reads"
+      },
+      {
+        "requirement": "same quantity",
+        "satisfied": true,
+        "detail": "decoded_values_representation: expression vs expression (match)"
+      },
+      {
+        "requirement": "documented units",
+        "satisfied": false,
+        "detail": "The manifest schema has no units field. Two artifacts can both declare log2_fold_change while one is a ratio of normalized counts and the other of raw counts, and nothing recorded distinguishes them. Unsatisfiable until such a field exists; see the Phase 6D prerequisites."
+      },
+      {
+        "requirement": "documented normalization",
+        "satisfied": false,
+        "detail": "The manifest schema has no normalization field, so how each array was scaled is unrecorded on both sides. Unsatisfiable until such a field exists."
+      },
+      {
+        "requirement": "same decoder",
+        "satisfied": true,
+        "detail": "decoder name: synthetic/test-decoder-hepg2 vs synthetic/test-decoder-hepg2 (match); decoder revision: 2222222222222222222222222222222222222222 vs 2222222222222222222222222222222222222222 (match). A decoder trained on one dataset's screens says nothing about another's, so two different decoders produce numbers that are not on one scale."
+      },
+      {
+        "requirement": "same baseline semantics",
+        "satisfied": true,
+        "detail": "baseline description: 'Invented zero baseline.' vs 'Invented zero baseline.' (match). Free text, so equality here is string equality, not established equivalence."
+      },
+      {
+        "requirement": "matched biological and generation conditions",
+        "satisfied": false,
+        "detail": "not matched or not established: drug_concentration"
+      }
+    ]
+  },
+  "limitations": [
+    "Prediction overlap is not experimental validation: nothing here was measured.",
+    "Prediction overlap is not a causal mechanism: nothing was perturbed outside a prompt.",
+    "Prediction overlap is not statistical significance: no null distribution was built and no p-value is computed.",
+    "Prediction overlap is not therapeutic effectiveness.",
+    "Every metric here describes two generated token lists. Agreement between them may reflect shared biology, shared training data, shared prompt structure or a shared gene-frequency prior, and this comparison cannot tell those apart.",
+    "The manifest schema records no gene vocabulary, so a symbol absent from one prediction cannot be distinguished from a symbol that prediction could not emit. Every set metric below inherits that ambiguity.",
+    "Only 4 gene(s) are shared, so the rank correlation is dominated by sampling; at two shared genes it can only be +1 or -1 and carries no information.",
+    "SYNTHETIC FIXTURE: at least one side is a labelled test fixture with invented numbers. This comparison is an engineering demonstration and is not evidence about any gene."
+  ]
+}

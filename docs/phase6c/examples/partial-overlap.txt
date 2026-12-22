@@ -1,0 +1,73 @@
+# Example: partial-overlap
+#
+# Three of five symbols shared, two unique to each side, and the shared ones at different ranks.
+#
+# Both sides are labelled SYNTHETIC FIXTURES with invented numbers. This output is an
+# engineering demonstration and is evidence about no gene. Regenerate with
+# python scripts/phase6c_examples.py
+
+Comparison (prediction-comparison-v2), protocol docs/phase6c/comparison-protocol.md
+
+  left:  fixture-compare-base  [artifact]  SYNTHETIC FIXTURE
+         SYNTHETIC — CRISPRi knockdown of MYC, K562
+  right: fixture-compare-partial  [artifact]  SYNTHETIC FIXTURE
+         SYNTHETIC — CRISPRi knockdown of MYC, K562
+
+  class: descriptive_only
+         No recorded condition differs, but these are unknown on at least one side: exposure_duration. Unknown is not a match -- a field nobody recorded, or one only a source note asserts, cannot establish agreement -- so this is not a matched comparison; the metrics describe the two token lists and nothing else.
+
+Recorded conditions
+  = organism: human  |  human
+  = cell_line: K562  |  K562
+  = dataset: synthetic fixture dataset  |  synthetic fixture dataset
+  = control_cell: 0  |  0
+  = perturbation_kind: genetic  |  genetic
+  = perturbation_type: CRISPRi knockdown  |  CRISPRi knockdown
+  = perturbation_target: MYC  |  MYC
+  = drug_concentration: not applicable  |  not applicable
+  ? exposure_duration: not recorded  |  not recorded   [not_recorded | not_recorded]
+  = model_name: synthetic/test-model  |  synthetic/test-model
+  = model_revision: 0000000000000000000000000000000000000000  |  0000000000000000000000000000000000000000
+  = decoding: greedy  |  greedy
+  = generation_settings: {"max_new_tokens": 50}  |  {"max_new_tokens": 50}
+  ? gene_vocabulary: not recorded  |  not recorded   [not_recorded | not_recorded]
+  ? decoded_values_representation: not recorded  |  not recorded   [not_recorded | not_recorded]
+  ? decoder_name: not recorded  |  not recorded   [not_recorded | not_recorded]
+  ? decoder_revision: not recorded  |  not recorded   [not_recorded | not_recorded]
+  ? baseline_semantics: not recorded  |  not recorded   [not_recorded | not_recorded]
+
+Descriptive metrics (two generated token lists, nothing more)
+  lengths: left 5, right 5
+  shared (3): GATA1, HBZ, WDR43
+  unique to left (2): HBG1, NOP56
+  unique to right (2): CDKN1A, TP53
+  Jaccard: 0.4286
+  top-5: 3/5
+  top-10: 3/5  (prefixes left 5, right 5)
+  top-25: 3/5  (prefixes left 5, right 5)
+  signed tokens identical: 3 / 3
+  signed tokens opposite:  0 / 3
+  mean |rank difference|:  1.0000
+  Spearman rho: 0.5000  (shared genes: 3, no p-value)
+
+Unavailable
+  quantitative magnitude comparison: [not_licensed] Comparability of the decoded numbers is not documented. Unmet requirements: decoded values recorded on both sides; the recorded values reach the prediction schema; same quantity; documented units; documented normalization; same decoder; same baseline semantics; matched biological and generation conditions.
+    - decoded values recorded on both sides: at least one prediction records signed tokens only, so there is no magnitude to compare
+    - the recorded values reach the prediction schema: no decoded values are recorded, so none could reach the schema
+    - same quantity: decoded_values_representation: not recorded vs not recorded (unknown)
+    - documented units: The manifest schema has no units field. Two artifacts can both declare log2_fold_change while one is a ratio of normalized counts and the other of raw counts, and nothing recorded distinguishes them. Unsatisfiable until such a field exists; see the Phase 6D prerequisites.
+    - documented normalization: The manifest schema has no normalization field, so how each array was scaled is unrecorded on both sides. Unsatisfiable until such a field exists.
+    - same decoder: decoder name: not recorded vs not recorded (unknown); decoder revision: not recorded vs not recorded (unknown). A decoder trained on one dataset's screens says nothing about another's, so two different decoders produce numbers that are not on one scale.
+    - same baseline semantics: baseline description: 'not recorded' vs 'not recorded' (unknown). Free text, so equality here is string equality, not established equivalence.
+    - matched biological and generation conditions: not matched or not established: exposure_duration
+  biological directional agreement: [not_licensed] Not licensed. Biological directional agreement requires each prediction's token semantics to have been independently established -- against held-out measurements or a validated decoder -- and Phase 6B recorded that as blocking: no additional genuine prediction may be activated before its token semantics have been independently established. A manifest asserting a direction reference is not evidence of one, and the committed reference prediction's own sign semantics remain qualified by the unresolved decoder direction caveat. Signed-token agreement is reported instead, and it is a string comparison.
+
+Limitations
+  - Prediction overlap is not experimental validation: nothing here was measured.
+  - Prediction overlap is not a causal mechanism: nothing was perturbed outside a prompt.
+  - Prediction overlap is not statistical significance: no null distribution was built and no p-value is computed.
+  - Prediction overlap is not therapeutic effectiveness.
+  - Every metric here describes two generated token lists. Agreement between them may reflect shared biology, shared training data, shared prompt structure or a shared gene-frequency prior, and this comparison cannot tell those apart.
+  - The manifest schema records no gene vocabulary, so a symbol absent from one prediction cannot be distinguished from a symbol that prediction could not emit. Every set metric below inherits that ambiguity.
+  - Only 3 gene(s) are shared, so the rank correlation is dominated by sampling; at two shared genes it can only be +1 or -1 and carries no information.
+  - SYNTHETIC FIXTURE: at least one side is a labelled test fixture with invented numbers. This comparison is an engineering demonstration and is not evidence about any gene.
