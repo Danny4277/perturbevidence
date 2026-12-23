@@ -60,8 +60,16 @@ application already does correctly.
 ### 7. Pending human retrieval annotation
 Phase 4 reported provisional P@5 of 0.343 for the full strategy versus 0.514
 and 0.457. [Phase 5A](../phase5a/findings.md) tested R1. Removing gene-group
-ranking texts improved proxy results. Dropping forced diversity left all 22 top-12
-lists unchanged. Candidate pools varied. The R2 sort explanation was withdrawn
+ranking texts improved proxy results. Phase 5A reported identical ordered top-12
+rankings for `released_full` and `expansion_no_diversity` across all 14 development
+questions. A subsequent inspection of the committed reserved-split rankings confirms
+the same result for all eight reserved questions, giving 22/22 identical ordered
+top-12 lists across both splits ([`ablation_development.json`](../../benchmarks/phase5a/ablation_development.json),
+[`ablation_reserved.json`](../../benchmarks/phase5a/ablation_reserved.json)). That inspection re-reads
+artifacts already committed in Phase 5A; it is not a new experiment, not an
+independent evaluation and not a renewed use of the reserved split for selection.
+The observation is specific to the evaluated corpus, questions, ranking configuration
+and cutoff, and **the reserved split remains spent**. Candidate pools varied. The R2 sort explanation was withdrawn
 because the service already defaults to relevance.
 
 [Phase 5B](../phase5b/findings.md) found identical measured metrics across candidate
