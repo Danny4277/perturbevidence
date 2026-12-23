@@ -5,31 +5,33 @@ accelerator was used for this document.** Everything marked *measured* comes fro
 already committed in this repository; everything else is explicitly marked *hypothetical*
 and carries the experiment that would settle it.
 
-## What the measurements already say
+## Deployment observations
 
-From `README.md` (private test deployment, 2026-12-10/11, a Linux container with a 3 GB
-memory limit) and `docs/step6-deployment-testing.md`:
+The [deployment log](../step6-deployment-testing.md#measurements) records five
+runs in a 3 GB Linux container. Durations below are seconds. Coverage counts
+successful queries. The last column counts Gemini requests including retries.
 
-| Stage | Measured range | Share of a 151 s cold-start report | Bound by |
-|---|---|---|---|
-| Europe PMC, 4 queries | 20.8–35.8 s | ~24% | Network latency; **sequential requests** |
-| Embedding ~98 abstracts | 26.9–42.9 s | ~18% | Local CPU |
-| Gemini, 1 request | 45.1–130.8 s (45–230 s overall) | ~39% | A remote provider |
-| Everything else | remainder | ~19% | Process startup, ranking, validation, rendering |
-| **End to end** | **110–198 s** | | |
+| Run | Coverage | Papers | Total | Europe PMC | Embedding | Ranking | Gemini | Requests |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Before fixes, cold | 2/4 | 49 | 335 | 44.9 | 22.5 | 0.7 | 229.6 | 1 |
+| Before fixes, loaded | 1/4 | 25 | 138 | 48.8 | 11.6 | 0.6 | 76.7 | 2 |
+| After fixes, shared cold | 4/4 | 98 | 151 | 35.8 | 26.9 | 0.5 | 59.3 | 2 |
+| After fixes, personal | 4/4 | 98 | 110 | 20.8 | 42.9 | 0.7 | 45.1 | 1 |
+| After fixes, shared in same process | 4/4 | 98 | 198 | 24.4 | 41.8 | 0.9 | 130.8 | 1 |
 
-Local mock run (Apple M4 Pro, real Europe PMC retrieval and real EmbeddingGemma, no
-Gemini): **98 papers ranked in 55 s, 1.07 GB peak**. Application process peak in the
-hosted deployment: **1.68–1.78 GB**.
+Use the logged totals. The final status box showed 200 s. The 151 s run included
+about 28 s for model download and load. The personal run's roughly 32 s load was
+in an earlier outage check. Pre-fix runs had incomplete coverage. These are individual
+observations with different startup costs, coverage and attempt counts. The 110–198 s
+range describes the three complete-coverage runs only. No latency distribution or
+controlled cache, provider or device comparison follows.
 
-**The headline is unwelcome for an accelerator story and should be stated first: the
-largest single term is a remote model this project does not run, and the second largest is
-four sequential HTTP requests. No accelerator touches either.** Of a 151 s report, the
-portion that any local compute change could affect is the ~27 s of embedding. The honest
-ceiling for accelerating the application as it stands is **roughly 15–18% of wall time**.
-
-The workloads where acceleration genuinely matters are the *research* workloads —
-CellGemma generation and decoder analysis — and those are not in the application.
+Gemini was the longest stage in all three complete runs. Search took longer than
+embedding in the 151 s run and less in the other two. Eliminating just the 26.9 s
+embedding stage in the 151 s case would save at most 17.8% of that run with all
+other times fixed. The corresponding stage shares were 39.0% and 21.1% in the
+110 s and 198 s runs. A separate local mock-provider run with live retrieval and
+embedding ranked 98 papers in 55 s with 1.07 GB peak memory.
 
 ---
 
@@ -40,19 +42,17 @@ size 8 under runtime retrieval, 32 otherwise (`app/hosting_mode.py:55`,
 `src/models/embeddings.py:102`). Model: `google/embeddinggemma-300m`, 300 M parameters,
 ~1.26 GB download.
 
-**Bottleneck.** CPU matrix multiplication in a 300 M-parameter transformer over ~98 short
-documents. Memory is not binding (1.07 GB peak locally against a 1.26 GB model).
-
-**Scaling.** Linear in paper count at fixed batch size. Four queries × 25 results caps it
-near 100 papers, so this does not grow unless *k*, the query count or the per-query cap
-changes.
+**Hypothesis.** Profile model load, batching, transfer and encoding separately.
+The reference runtime plan can return up to 100 records before deduplication.
+Changing the final selection depth alone does not increase that fetch limit. A
+saved local index can contain more papers.
 
 **Candidate optimizations.**
-1. **Pass `device` explicitly.** `SentenceTransformerEmbedder` accepts `device` and the
-   application never passes it, so sentence-transformers chooses — and **no report records
-   what it chose**. On Apple Silicon that means MPS may or may not be in use and nobody can
-   tell from the artifact. *Effort: hours.* This is a provenance fix first and a performance
-   change second, and it should be done either way.
+
+1. **Record the resolved embedding device.** An automatic device request leaves
+   the actual choice unknown in current reports. Read the device from the loaded
+   model where available, otherwise record unknown. Changing the device policy
+   would be a separate experiment.
 2. **Raise the runtime batch size from 8.** `scripts/check_embedding_batches.py` already
    exists to show that batch size changes neither the embeddings nor the selected evidence;
    the 8 was chosen for a 3 GB container, not measured as optimal. *Effort: hours, plus the
@@ -61,11 +61,9 @@ changes.
    size is plausibly dominated by model load and transfer rather than by compute, so the
    speedup may be far below the device's headline ratio. *Effort: days.*
 
-**Justified?** **Operationally, modestly.** Best realistic case is ~20 s off a ~151 s
-report — real, and not what makes the product feel different. Optimization 1 is justified
-on provenance grounds alone.
+**Priority.** Provenance first. No device speedup was measured.
 
-**The experiment.** On one machine, embed the same committed 98-paper set at batch sizes
+**The experiment.** On one machine, embed an authorized fixed paper set at batch sizes
 8/16/32/64 on CPU and on the available accelerator, five repetitions, reporting median
 wall time, peak RSS and — using the existing checker — that the selected evidence and its
 order are unchanged. Separate model-load time from encode time; without that split the
@@ -77,40 +75,29 @@ result is uninterpretable.
 
 **Measured.** 20.8–35.8 s for four queries.
 
-**Bottleneck.** Network round trips, issued one after another in
-`evidence.fetch_into_index`. No CPU is involved.
+**Candidate.** The current loop issues queries sequentially. Bounded concurrency
+could overlap waiting time. A change from roughly 24 s to 8–12 s is an untested
+scenario. Service limits, retries, contention and the slowest query could erase it.
 
-**Scaling.** Linear in query count. Phase 4's R2 proposes an explicit sort parameter, which
-would not change the count.
-
-**Candidate.** Run the four queries concurrently (`ThreadPoolExecutor`, four threads, or
-async). Expected: ~24 s → roughly the slowest single query, perhaps 8–12 s. *Hypothetical.*
-
-**Effort.** Days. Needs care: per-query error recording and incomplete-coverage semantics
-must be preserved exactly, deterministic ordering of results must be preserved so the
-retrieval plan stays a pure function, and Europe PMC should not be hit with bursts — four
-parallel requests is polite, forty would not be.
-
-**Justified?** **Yes — this is the best wall-time-per-unit-effort change in the
-application**, and it is *not* an accelerator change. It is also the one most likely to be
-noticed, because it shortens the part of the wait that happens before anything appears.
-
-**The experiment.** Replay the four committed queries sequentially and concurrently,
-ten repetitions each, median and p95 wall time; assert the returned paper set and the
-resulting evidence selection are identical.
+**Experiment.** Compare sequential and bounded execution on identical offline
+responses, including out-of-order completion, duplicates, failures, rate limits,
+timeouts and partial coverage. Restore query order before insertion and compare
+error records, deduplicated paper order, scores and selected IDs. Preserve the
+request cap and deadline. Live comparisons would need separate approval and
+service-limit review. Report latency and coverage together. Offline timings alone
+cannot establish a live speedup. Estimated effort is several days.
 
 ---
 
 ## Workload 3 — Vector store growth and ranking
 
-**Measured.** Not separately measured; it disappears inside the 55 s local run.
+**Measured.** Ranking took 0.5–0.9 s on the three 98-paper runs. The log does
+not isolate vector growth.
 
 **Bottleneck.** `VectorStore.add` does `np.vstack([self._vectors, new])` on every add, which
-is O(n²) copying over a conversation or a growing index, and ranking is a
-`(n × 768) @ (768,)` product per ranking text — about nine products over ~100 rows.
-
-**Scaling.** Ranking is trivially linear and negligible below ~10⁴ papers. The `vstack`
-pattern becomes measurable in the tens of thousands, which only index retrieval reaches.
+potentially quadratic copying for repeated small additions. Ranking scores each
+ranking text against indexed vectors. Profile with larger stores before assuming
+either operation dominates.
 
 **Candidate.** Pre-allocate and grow geometrically; batch all ranking texts into one
 `(texts × dim) @ (dim × papers)` matmul. *Effort: hours.* **Hypothetical** — no measurement
@@ -124,13 +111,10 @@ surprise later.
 
 ## Workload 4 — Gemini generation
 
-**Measured.** 45–230 s; the largest single term.
-
-**Bottleneck.** A remote provider. **Nothing in this repository can accelerate it.**
-Streaming would change perceived latency, not elapsed time.
-
-**Justified?** Not applicable. Listed because any honest performance discussion of this
-application has to name the term it cannot touch.
+**Measured.** 45.1–130.8 s for one or two requests across the three post-fix
+runs. The 229.6 s observation came from an earlier incomplete-coverage run.
+Track attempts, output length, provider latency and time to first display separately
+before proposing a change. Faster local hardware cannot speed up remote execution.
 
 ---
 
@@ -141,25 +125,19 @@ quantization, stopping at `<eos>` after 1,026 tokens (512 signed entries, 507 di
 genes). The committed reference is a Tesla T4 run with `max_new_tokens=50`, torch 2.14.1+cu130,
 transformers 5.24.0 (`run_info.json`).
 
-**Bottleneck.** Autoregressive decoding of a ~4 B-parameter model: memory-bandwidth bound,
-one token at a time, no batching across a single greedy generation.
-
-**Scaling.** Linear in generated tokens. A 25-entry prediction costs 50 tokens; a
-full-length one cost 1,026 — a twentyfold difference, which is exactly why the top-of-list
-decoder behaviour was only resolved once a full-length run existed.
+**Scope.** Autoregressive decoding is a plausible accelerator workload. The two
+runs differ in token budget and hardware. Their lengths alone cannot establish
+linear runtime scaling, a device effect or a shared prediction prefix.
 
 **Candidates.** Batch generation across many cells or perturbations (the one case with a
 real accelerator argument — throughput, not latency); TPU v6e execution, which
 `docs/limitations.md` records as blocked on hardware availability; KV-cache and
 quantization work.
 
-**Justified?** **Scientifically yes, and blocked.** The Phase 6D prerequisites and
-Phase 6B's standing requirement mean no additional genuine prediction may be activated
-before its token semantics are independently established. **Faster generation of
-predictions that may not be activated has no scientific value.** The blocker is not
-compute.
+**Priority.** Defer benchmarking. The application loads precomputed results.
+A faster generator would leave the Phase 6B activation rule unchanged.
 
-**The experiment.** Deferred by the same gate. When it is lifted: one perturbation, fixed
+**Possible future experiment, subject to separate authorization.** Use one perturbation, fixed
 seed and settings, generated on each available device, comparing tokens exactly (not just
 timing) — `docs/phase3/findings.md` already records that the T4 and M4 Pro runs differ in
 membership, cause not established, which is itself the reason to compare outputs before
@@ -169,8 +147,8 @@ comparing speeds.
 
 ## Workload 6 — Decoder analysis (research)
 
-**Measured.** `benchmarks/phase3/decoder_occurrences.csv` and `decoder_factorial.json`:
-a factorial probe over list length, composition, rank and baseline, plus per-occurrence
+**Measured.** See `benchmarks/phase3/long8192_mps/decoder_occurrences.csv` and the
+decoder factorial probe over list length, composition, rank and baseline, plus per-occurrence
 decoding of a 512-entry list, all on CPU.
 
 **Bottleneck.** A 13-dimensional input through BatchNorm and three 32-unit ReLU layers,
@@ -186,10 +164,8 @@ in running it. Accelerating it would be optimization theatre.
 
 ## Workload 7 — Report validation
 
-**Measured.** Not separately; inside the ~19% "everything else".
-
-**Bottleneck.** Regular expressions and substring matching over roughly twelve abstracts.
-Milliseconds.
+**Measured.** Validation took less than 0.1 s in each logged run. The checks
+include string matching against cited abstracts.
 
 **Justified?** **No.** Named only so that the inventory is complete.
 
@@ -197,7 +173,7 @@ Milliseconds.
 
 ## Workload 8 — The test suite
 
-**Measured.** 986 tests in **62 s** locally; in CI 979/7 in 87 s and 985/1 in 90–123 s.
+**Measured.** 986 tests in **about a minute** locally; in CI 979/7 in 87 s and 985/1 in 90–123 s.
 
 **Bottleneck.** Process startup and I/O, not computation; the hashing embedder and mock
 provider keep real models out.
@@ -234,20 +210,16 @@ the reserved question sets are spent.
 
 | Workload | Measured? | Accelerator-relevant | Justified now | Effort |
 |---|---|---|---|---|
-| 2. Europe PMC concurrency | yes | **no** (I/O) | **yes — best value** | days |
-| 1. Embedding device + batch | yes | yes | **device: yes** (provenance); speed: modest | hours–days |
-| 8. Test parallelism | yes | no | marginal | hours |
+| 2. Europe PMC concurrency | sequential only | no | test offline first | days |
+| 1. Embedding device + batch | stage only | yes | record device | hours–days |
+| 8. Test parallelism | serial only | no | marginal | hours |
 | 9. Memory | yes | no | only if hosting resumes | days |
-| 3. Vector store / ranking | no | no | not yet | hours |
-| 5. CellGemma generation | yes | **yes, strongly** | **blocked scientifically** | weeks |
+| 3. Vector store / ranking | ranking only | no | defer | hours |
+| 5. CellGemma generation | separate runs | yes | defer | weeks |
 | 6. Decoder analysis | yes | no | no | — |
 | 4. Gemini | yes | not possible | n/a | — |
-| 7. Validation | no | no | no | — |
+| 7. Validation | yes | no | no | — |
 
-**The conclusion to carry into the roadmap.** This application is network- and
-provider-bound, not compute-bound, and the honest accelerator story here is a short one:
-the measured local compute is ~18% of a report, the one real accelerator workload
-(CellGemma generation) is blocked for scientific reasons that compute cannot remove, and
-the best available performance work — making four HTTP requests concurrent — involves no
-accelerator at all. Writing it up any other way would be the kind of overstatement this
-repository has consistently avoided.
+Keep the measured times alongside their conditions. Record the resolved embedding
+device first. Treat query concurrency, batch changes and follow-up reuse as separate
+hypotheses. Each needs a correctness check as well as a timing comparison.

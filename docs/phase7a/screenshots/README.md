@@ -33,7 +33,7 @@ Desktop captures are at a 1440 × 1100 viewport; mobile captures at 375 × 812.
 | `11-provenance-tab-generation-and-retrieval.jpg` | Generation record (prompt version and hash, settings, latency, tokens) and the retrieval record with the four Europe PMC queries |
 | `12-live-mode-no-key-ask-state.jpg` | Live-report mode with no API key: the real failure notice, disabled controls and the question form |
 | `13-mobile-onboarding.jpg` | Mobile: the collapsed sidebar and the introduction before any control |
-| `14-mobile-report-badges-stacked.jpg` | Mobile: the relationship counts stacked into six full-height blocks |
+| `14-mobile-report-badges-stacked.jpg` | Mobile: status, evidence strength and four relationship counts stacked vertically |
 | `15-mobile-prediction-chart.jpg` | Mobile: the ranked-token chart, which holds its two-column layout |
 | `16-install-locally-panel.jpg` | The in-app install panel with both command blocks |
 | `17-personal-api-key-panel.jpg` | The personal-key panel and its disclosure, with an empty key field |

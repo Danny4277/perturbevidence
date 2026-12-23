@@ -6,26 +6,28 @@ implementation, including the parts the design document does not mention.
 
 ## The execution path, end to end
 
-A live report, from a key press to a rendered page.
+The list follows a request with runtime retrieval. Local index mode can skip acquisition.
 
-1. **Script rerun.** Any interaction re-executes `app/streamlit_app.py` top to bottom.
-   Eleven `st.session_state` keys carry everything that survives (lines 54–80).
+1. **Script rerun.** Submitting a question re-executes `app/streamlit_app.py` top to bottom.
+   Session state holds request-keyed reports, display pointers and access state (lines 54–80).
 2. **Prediction selection and verification** (lines 229–290). `resources.selection()` is
    called on **every rerun**, not once per session: the artifact is re-verified each time,
    and a deleted, edited or unregistered one fails closed with no substitution. The
    verified digest is then compared with `state.report_digest` for the report on show, and
    a report made for a different digest is dropped from view.
-3. **Access gate** (lines 396–431). Mode, administrator switches (`BIOCOPILOT_DISABLE_SHARED`,
-   `BIOCOPILOT_DISABLE_ALL`), the terms step, the generation slot, the daily budget, the
-   per-session allowance and any active pause.
-4. **Cache lookup** (lines 359–395). Only an approved-settings request for one of the four
-   suggested questions is cacheable; `limits.cache_identity` hashes prediction version,
-   question id, model, key source, settings and `CACHE_VERSION`.
-5. **Retrieval plan** (`evidence.build_retrieval_plan`). A pure function of the prediction,
-   the context and the question: four Europe PMC queries plus the ranking texts — question,
-   context, neutral gene texts and contrary probes. Since Phase 6B the vocabulary is derived
-   from the selected artifact's `perturbation.kind`, so a chemical perturbation is no longer
-   described as a knockdown.
+3. **Session lookup and eligibility** (`app/streamlit_app.py:805–838,432–469`). After
+   settings and length checks, a matching session key can return the old report.
+   Generation checks synthetic containment, hosted terms and personal-key availability.
+4. **Cache and fresh-run limits** (lines 359–395, 469–499). Only eligible hosted
+   shared-key suggestions with approved settings use the process cache. A hit avoids
+   a new request. On a miss the applicable switches, quotas and generation slot must
+   allow a run. The cache can be checked again inside the slot. Explicit regeneration
+   bypasses reuse. Fresh attempts, including retries, remain subject to the applicable
+   pause and budget checks.
+5. **Retrieval plan** (`src/pipelines/evidence.py:168–222`). With the reference
+   prediction, the target, cell, intervention terms and two predicted gene groups
+   determine the four Europe PMC queries. The question changes ranking text only.
+   A selected artifact can supply its own vocabulary. An empty gene group adds no query.
 6. **Acquisition** (`evidence.fetch_into_index` → `europe_pmc.search`). Four queries **in
    sequence**, up to 25 results each, with retry on `{429, 500, 502, 503, 504}`, paging and
    a deadline. A failed query is recorded as incomplete coverage, never raised.
@@ -38,7 +40,7 @@ A live report, from a key press to a rendered page.
 9. **Prompt assembly** (`research_pipeline.build_prompt`). Tokens, ranks, context and the
    top-*k* abstracts; abstracts are sanitised (angle brackets replaced) before entering.
    The prompt template's sha256 is recorded.
-10. **Generation** (`llm.GeminiProvider`). One request with an inlined JSON schema, a 300 s
+10. **Generation** (`llm.GeminiProvider`). The provider uses a JSON schema and a 300 s
     request timeout inside a 420 s generation deadline, one retry on malformed structure.
 11. **Validation** (`validation.validate_report`). Unknown citations become
     `[citation removed]`; excerpts not verbatim (≥ 20 characters, whitespace-normalised) in
@@ -53,7 +55,7 @@ A live report, from a key press to a rendered page.
 
 ```mermaid
 flowchart TB
-  subgraph browser["Browser session — the only state that exists"]
+  subgraph browser["Session state in the Streamlit process"]
     SS["st.session_state<br/>reports · current · report_digest · failures<br/>personal_key · pauses · served · counters"]
   end
 
@@ -79,13 +81,13 @@ flowchart TB
 
   subgraph ext["External"]
     EP[("Europe PMC REST<br/>4 queries, sequential")]
-    GEM[("Gemini API<br/>1 request")]
+    GEM[("Gemini API<br/>bounded attempts")]
     HF[("Hugging Face<br/>EmbeddingGemma, once")]
   end
 
   subgraph disk["On disk"]
     REF[["benchmarks/gpu_reference/<br/>committed, checksummed"]]
-    IDX[["data/index/ — optional<br/>runtime mode keeps nothing"]]
+    IDX[["data/index/ — optional local paper index"]]
   end
 
   SS <--> SA
@@ -95,15 +97,32 @@ flowchart TB
   SA --> RP
   RP --> EV --> EP
   EV --> HF
-  EV -.-> IDX
+  IDX -.->|"local index mode"| EV
+  EV -.->|"optional local save"| IDX
   RP --> GEM
   RP --> VA --> SC --> VW
   PC -.->|"not reachable from the app"| PS
 ```
 
-Two things the diagram makes visible that the prose does not: **every arrow into
-persistence points at `st.session_state`**, and `prediction_comparison.py` — the single
-largest module in the repository — has no edge into the application at all.
+The app can write an index through the locked local handle. Report exports leave through
+the browser. The comparison module has no UI path.
+
+### What reaches Publications
+
+| Stage | What survives in the report |
+|---|---|
+| Fetched or indexed | Query counts, losses, additions and index size. A saved index can contain older records. |
+| Scored and shortlisted | Each ranking text can nominate up to `per_text` hits. Their union and the rejected records are transient. |
+| Selected | The diversity pass and score fill select up to *k* papers. The evidence list carries IDs, metadata and available scores. |
+| Supplied to the provider | A generation assembles its prompt from selected sources. Retrieval alone cannot prove an outbound call. |
+| Cited | The returned report can refer to a subset of the selected papers. The UI shows links even for uncited papers. |
+| Excerpt checked | The validator can match an excerpt in the cited abstract. Whether the excerpt supports a claim requires judgment. |
+
+See [selection](../../src/pipelines/evidence.py#L306-L378),
+[retrieval record](../../src/pipelines/schemas.py#L185-L201) and
+[publication cards](../../app/views.py#L427-L462). The historical example strips
+abstracts. Display filters can work on retained fields. A view of discarded
+candidates needs upstream changes.
 
 ## Coupling
 
@@ -131,9 +150,8 @@ implementations, which is why 986 tests run with no network.
    management is Streamlit's cache. Outside Streamlit — in the CLI — the same objects are
    constructed by hand, which is why the two paths have drifted slightly in which settings
    they honour.
-4. **The cache key knows about the prompt.** `CacheIdentity` includes the prompt variant
-   and `CACHE_VERSION`, which is correct and means any prompt change invalidates every
-   cached report. Documented in `docs/phase6a/phase6b-plan.md`; a real cost, not a defect.
+4. **Cache identity includes the prompt.** A variant or template digest change
+   separates new lookups from old ones. Existing entries can remain until eviction.
 
 ## Duplicated functionality
 
@@ -142,7 +160,8 @@ implementations, which is why 986 tests run with no network.
   roughly 80% of their structure with two sanitisers and two `_fmt_gene` helpers. Splitting
   was the right call while v2's hash must stay frozen; the duplication is now permanent
   unless a shared, hash-stable base is extracted.
-* **Two validators.** `validation.py` and `validation_experimental.py`.
+* **Separate roles.** `validation.py` enforces production checks. The experimental
+  triage flags in `validation_experimental.py` remain outside production.
 * **Two selection paths in the page.** `prediction_selector` and
   `prediction_recovery_selector` exist because the ordinary widget would silently reset to
   the reference prediction after a verification failure. The duplication buys fail-closed
@@ -155,46 +174,60 @@ implementations, which is why 986 tests run with no network.
 
 | Constraint | Where | Effect |
 |---|---|---|
-| One report at a time | `limits.GenerationGate` | Deliberate. A second visitor waits |
+| One report at a time | `limits.GenerationGate` | A competing fresh request can receive a busy notice |
 | Process-wide budget and pause in memory | `limits.DailyBudget`, `SharedPause` | Reset on every restart; the test deployment restarted twice in about ten hours |
 | Report cache in memory, LRU + 24 h TTL | `limits.ReportCache` | Same: a restart empties it, and a cold suggested question costs a full run again |
 | Session state in the server process | Streamlit | Horizontal scaling would need sticky sessions and would still lose reports on restart |
 | ~1.8 GB resident per process | measured | One embedding model per process; two workers roughly double it |
 
-## Performance bottlenecks (measured, from `README.md` and `docs/step6-deployment-testing.md`)
+## Observed performance
 
-| Stage | Measured | Bound by |
-|---|---|---|
-| Europe PMC, 4 queries | 20.8–35.8 s | Network latency, **sequential** |
-| Embedding ~98 abstracts | 26.9–42.9 s hosted shared CPU | Local compute |
-| Gemini, one request | 45.1–130.8 s (45–230 s across all testing) | The provider |
-| End to end | 110–198 s | The sum |
-| Local mock run (M4 Pro, real retrieval + embedding, no Gemini) | 55 s, 1.07 GB peak | — |
+The [deployment log](../step6-deployment-testing.md) records three complete-coverage
+runs after fixes. The 151 s shared-key cold run included two Gemini requests. The
+110 s personal-key and 198 s subsequent shared-key runs used one each. Gemini was
+the largest stage in those runs. Embedding and Europe PMC traded second place.
+Ranking took 0.5–0.9 s. See the [timing table](scientific-computing-opportunities.md#deployment-observations)
+for conditions, including partial coverage. A separate local mock-provider run took 55 s.
 
-**The dominant term is a remote model this project does not control.** The second is
-embedding. The third is four sequential HTTP requests. Ranking itself — a few hundred
-dot products over a ~100 × 768 matrix — is not measurable at this scale.
+## State lifetimes
 
-## Persistence limitations
+A new question changes the displayed report when it completes. Submitting the same
+request can select a session result unless the user asks to regenerate. Replacing a
+result under its key provides no version history. A failed selection clears the pointer.
+A verified digest change invalidates the displayed link to the previous prediction.
 
-There is no persistence layer. `data/index/` can hold a vector store between runs and
-`data/reports/` receives CLI output; both are git-ignored, and **the application writes to
-neither**. The hosted cache is memory. A researcher's work exists for as long as a browser
-tab does.
+| State | Another question | Reload into a new session | Close and reopen tab | Server process restart |
+|---|---|---|---|---|
+| Request-keyed reports, failure records, current pointers and session counters | Same session retains them, subject to clearing and replacement | Fresh state | Fresh state | Lost |
+| Personal key | Available within the session until cleared | Must re-enter | Must re-enter | Lost |
+| Hosted cache of eligible, complete shared-key suggestions | Reusable for matching requests | May hit same process | May hit same process | Lost |
+| Process budget and shared pause | Same process | Same process | Same process | Reset |
+| Runtime index or unsaved additions to a local copy | Discarded after request | Unavailable | Unavailable | Unavailable |
+| Saved local literature index | Reusable across questions | On disk | On disk | Reloadable from the same disk |
+| Downloaded JSON / Markdown and CLI report files | Independent files | Retained | Retained | Retained where the filesystem persists |
+
+The cache has a configurable 24-hour default TTL and size limit. It is shared between
+eligible requests, with no private history browser. Clearing session reports does not
+delete independent files or the index. Losing UI access on disconnect does not imply
+immediate erasure from server memory. The option to save new papers defaults off. With fetching
+and saving enabled, new papers can be written to the shared index. Hosted and runtime
+modes force index saving off. Downloads do not create an in-app reopen path.
+
+Sources at the audited commit include `app/streamlit_app.py:58–80,186–221,290–295,382–392,626–648,807–838`,
+`app/limits.py:417–490,591–606`, `app/views.py:401–422` and `scripts/research_report.py`.
 
 ## Concurrency limitations
 
 One generation at a time by design (`GenerationGate`). Retrieval is sequential within a
 report. Embedding batches are sequential. Streamlit reruns are single-threaded per session.
-Nothing here is wrong for one user; nothing here would survive ten.
+The deployment measurements do not establish concurrent multi-user capacity.
 
 ## Components that complicate conversational research
 
-1. `generate()` / `_run()` in the page — the controller cannot be called from anywhere else.
-2. `st.session_state` as the only store — a conversation needs ordered, addressable turns.
-3. The cache identity is a hash of *(question, settings, prediction)* — it has no concept of
-   a turn within a conversation, so a follow-up would either miss the cache always or
-   collide wrongly.
+1. The page owns access checks, generation and result handling.
+2. There is no ordered investigation store for the request-keyed reports.
+3. Neither the session lookup nor the restricted shared cache represents a private
+   investigation's evolving evidence set. Keep such turns outside the shared cache.
 4. The prompt builder takes one question and rebuilds the whole context each time — there is
    no slot for prior turns, and no accounting for what a growing context would cost.
 5. `run_research` always retrieves — there is no "reuse the evidence already retrieved" path
@@ -235,22 +268,18 @@ Against explicit requirements rather than taste.
 | Show one prediction and one report with four tabs | **Excellent** — this is what it is for | Equivalent, at much greater cost |
 | Scientific charts beside tables | **Excellent** — Altair is native | Equivalent |
 | Two-to-three-minute generation with live progress | **Good** — `events=` and the status box work well | Better (streaming, background jobs) |
-| Run offline on a researcher's laptop with one command | **Excellent** — `streamlit run`, and 986 tests prove it | **Much worse** — two processes, a build step, Node |
+| Run offline on a researcher's laptop with one command | The example runs locally after installation | **Much worse** — two processes, a build step, Node |
 | Multi-turn conversation with growing state | **Poor** — whole-script rerun, state in a dict | **Good** |
-| Save and reopen an investigation | **Poor** — no persistence concept at all | **Good** |
+| Save and reopen an investigation | Missing in the current app | **Good** |
 | Interactive literature exploration (sort, filter, drill) | **Adequate** — reruns on every interaction; fine at 12–100 papers | Better |
 | Deploy for other people | **Good** — this was built and measured | Better, at more operational cost |
 | One maintainer | **Excellent** | **Poor** — roughly doubles the surface |
 
-**Recommendation: keep Streamlit, and remove the two reasons anyone would want to leave it.**
+**Recommendation.** Keep Streamlit for the next iteration.
 
-The migration argument rests entirely on the bottom-left cells: conversation and
-persistence. Both are poor *because state lives in `st.session_state` and the controller
-lives in the page* — not because of rendering, which Streamlit does well for this product.
-Extracting the controller and introducing a store interface fixes conversation and
-persistence **inside** Streamlit, and is also exactly the work a migration would have to do
-first. So it is not a choice between the two paths: it is the first step of either, and
-after it the second step may well be unnecessary.
+The first step is a controller with a session-backed store. Persisting reports and
+supporting conversational references are separate changes with separate acceptance
+criteria. Each can be reviewed before considering a frontend migration.
 
 **Migration cost, if it were chosen anyway.** A FastAPI backend plus a React or Svelte
 frontend: re-implementing four tabs, three charts, the failure panels, the personal-key

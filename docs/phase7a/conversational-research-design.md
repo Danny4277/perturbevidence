@@ -1,159 +1,91 @@
-# Conversational research — what it would take
+# Research across multiple questions
 
-**The priority area. Nothing here is implemented, and nothing here is authorized to be
-implemented.** This is a design assessment with an incremental strategy.
+This is a design proposal. The running app retains reports by request key within a
+session. Selecting a matching result can avoid a new run. A new question receives
+no prior turn, even when both reports remain available in memory. A saved local
+index can contribute papers from other searches. See [state lifetimes](architecture-audit.md#state-lifetimes).
 
-## What exists today
+## Four questions, one search plan
 
-Nothing. `state.reports` is a flat dictionary keyed by a hash of *(question, settings,
-prediction digest)*. It has no ordering, no parent links and no notion of a turn. Asking a
-second question runs the entire pipeline again — four Europe PMC queries, roughly 98
-embeddings, one Gemini request, 110–198 s as measured — and the resulting report knows
-nothing about the first. Evidence is reused only under index retrieval, and only as a side
-effect of a shared index, which brings its own documented problem: evidence can then come
-from outside this report's queries and depend on what was asked before.
+Trace through [the plan builder](../../src/pipelines/evidence.py#L168-L222) with
+the same reference prediction, context, gene order, group size (eight) and released
+strategy. This is a code walkthrough. No queries were sent.
 
-## The nine things a follow-up must retain
+1. `MYC AND K562`
+2. `MYC AND (knockdown OR CRISPRi OR depletion OR "loss of function" OR inhibition)`
+3. `MYC AND (...)` with the first positive-group symbols joined by `OR`.
+4. `MYC AND (...)` with the first negative-group symbols joined by `OR`.
 
-| # | What must be retained | Where it is today | Difficulty |
-|---|---|---|---|
-| 1 | **The selected prediction** | `state.prediction_id` + a re-verified digest on every rerun | **Easy.** Already session-scoped and already checked. A turn must simply carry the digest it was made under, and the conversation must end — not silently re-base — if the prediction changes |
-| 2 | **Biological context** | `selection.context` (`ExperimentContext`), rebuilt per report | **Easy.** Deterministic from the selection |
-| 3 | **Retrieved publications** | A `VectorStore` that is discarded when the run ends | **Moderate.** The store must outlive the turn. Under runtime retrieval it is in memory and deliberately never saved; a conversation-scoped store is a new lifetime, between "one report" and "a saved index" |
-| 4 | **Previously verified evidence** | `report.evidence` inside the stored report | **Easy to carry, hard to use correctly.** Reusing a verified excerpt in turn 3 is sound; *re-labelling* it is a new model judgment and must be recorded as one |
-| 5 | **Existing interpretations** | `report.interpretations` | **Moderate, and the main scientific risk.** See "preventing accumulation" below |
-| 6 | **Conversation history** | Does not exist | **Moderate.** A new structure, and the thing the current state layer cannot express |
-| 7 | **Source provenance** | `GenerationRecord` and `RetrievalRecord` per report | **Moderate.** Provenance is per report today; it must become per turn, with the conversation carrying the invariants (prediction, checksums, prompt hash) once and each turn carrying its own queries, latency, tokens and validation counts |
-| 8 | **Scientific uncertainty** | `automatic_limitations` recomputed per report | **Easy mechanically, important editorially.** Every turn must carry them; they must not degrade into a footnote the user scrolls past by turn four |
-| 9 | **Experimental limitations** | Same | Same |
+The signs determine grouping and do not appear as search constraints. Only the
+question ranking text changes across the four turns below. Each fresh runtime run
+with fetching enabled plans all four queries. The final column models exact query
+deduplication in a hypothetical investigation with successful, still-fresh results.
 
-Items 1, 2, 4, 8 and 9 are close to free. Item 3 is a lifetime question. Items 5, 6 and 7
-are the design.
+| Turn | Standalone question about MYC knockdown in K562 | Planned queries today | Additional distinct queries with reuse |
+|---|---|---:|---:|
+| 1 | Which evidence concerns erythroid differentiation? | 4 | 4 |
+| 2 | What evidence concerns mitochondrial function? | 4 | 0 |
+| 3 | Which papers discuss ribosome biogenesis? | 4 | 0 |
+| 4 | What evidence concerns apoptosis? | 4 | 0 |
 
-## The nine design areas
+Sixteen planned query executions represent four distinct strings. Retries, paging,
+cache hits, disabled fetching and failures can change the actual request count.
+Reranking may surface different papers from the same pool. Deduplication alone
+cannot find a missing paper on apoptosis. A repeated live query may return newer
+results. Query equality by itself establishes neither freshness nor topical coverage.
 
-### Session-based research conversations
-A `ResearchConversation` holding an immutable header — prediction id, verified digest,
-context, prompt variant, settings — and an ordered list of turns, each with its question,
-its retrieval record, its generation record, its validated report and its own limitations.
-The header is what makes the conversation safe: if the prediction's digest changes
-mid-conversation, the conversation ends rather than continuing under a new subject. That
-rule already exists for single reports (`state.current` is dropped when the digest
-changes) and would simply be inherited.
+## Four changes to review separately
 
-### Persistent research investigations
-A conversation is the unit worth saving, not a report. Recommended: **SQLite on the local
-install, nothing on a hosted deployment.** Reports are already pydantic models, so
-serialization is free; a single-file store needs no service, survives restarts, and is
-greppable. Hosted persistence would mean accounts, data retention, deletion and a privacy
-policy for third-party abstracts — the right answer there is to keep the hosted app
-stateless and offer export.
+1. **Group independent reports (E3).** Show a named investigation with ordered
+   turns, parent links and explicit standalone questions. Use the current single-turn
+   pipeline. Ask the user to expand “What about that paper?” into a full question.
+   Show “Previous answers are not sent to the model.” Test the actual provider inputs
+   against standalone calls with the same evidence. Grouping promises no speedup.
+2. **Reuse a bounded collection and rerank it.** A future opt-in mode could search
+   an investigation's existing records. Display “Reranked saved papers. No new
+   search.” Show age, source turns, query failures and coverage. A different pool
+   can change the prompt and conclusions with the same template. Evaluate separately.
+3. **Acquire literature for a new topic.** This requires new query planning.
+   Preview proposed terms before sending them externally, record the user's choice
+   and allow an explicit refresh. Compare coverage and relevance on fresh questions
+   against the existing plan before proposing a new default.
+4. **Interpret context (O1).** Only a separately versioned, evaluated prompt could
+   use previous turns to resolve references. Keep the released prompt frozen.
+   Isolate this test from acquisition changes by supplying identical evidence to both
+   arms. Ambiguous references require clarification.
 
-### Follow-up retrieval
-Three options, and the recommendation is explicit.
-* **(a) Never retrieve again.** Cheapest, ~60 s saved per turn, and wrong — a follow-up
-  about a gene the first retrieval never covered would be answered from unrelated
-  abstracts.
-* **(b) Always retrieve.** Correct and costs the full 110–198 s each turn, which destroys
-  the feeling of a conversation.
-* **(c) Retrieve conditionally, and say so.** Build the follow-up's plan, compare its
-  queries with those already run, and fetch only the new ones into the conversation's
-  store. **Recommended.** Each turn then records which queries were new and which were
-  reused, which keeps the audit trail intact — and the honest display is a line per turn
-  saying *no new literature was searched for this question*.
+## Nine design checks
 
-### Evidence reuse
-Rank the conversation's whole store for each turn, not just that turn's additions. This is
-index retrieval's behaviour scoped to one conversation, which also contains index
-retrieval's documented hazard: evidence can come from a query the user no longer remembers
-asking. The mitigation is display, not mechanism — each evidence item should say which turn
-first retrieved it.
+| Area | Required behavior for a future implementation |
+|---|---|
+| Investigation identity | Bind the investigation to the verified prediction digest, context and provenance. Recheck before each new turn. An unavailable or changed selection permits historical inspection only. Start a separate investigation after an explicit switch. |
+| History | Give every turn an immutable ID, parent, timestamp, question, settings and result status. Preserve prior revisions on regeneration. A display of a cached result links to its origin and records no fictitious requests. |
+| Storage | Start with session state. Keep durable storage local and opt-in under the [roadmap's safeguards](development-roadmap.md#local-storage-contract). Exclude private collections and contextual turns from shared caching. Separate lookup by investigation, evidence snapshot, history version and prediction digest. |
+| Acquisition | Key reuse by provider, full query, parameters, result limits and snapshot time under an explicit expiry policy. Keep failures and partial results visible. Retry failed or stale queries only through authorized controls. Preserve earlier snapshots on refresh. |
+| Evidence | Retain stable paper keys, source versions or digests and original query/turn membership. Track the selected set and the evidence actually supplied for each generation. An old report alone cannot reconstruct the whole candidate pool. |
+| Claims | Treat earlier prose as untrusted generated material. Link each revisited claim to the originating turn, status and cited sources. Show changed judgments side by side. Repetition adds no support. |
+| Uncertainty | Carry prediction caveats, conflicting evidence, incomplete coverage and insufficiency into every view and export. Missing source text prevents fresh excerpt checks. Never silently present an old check as a new one. |
+| Cost | Bound investigation turns, input size, output size and provider attempts. Check limits before each outbound attempt, including retries. Report actual calls, token usage where available, cache hits and failures separately. |
+| Export | Reopen the immutable report, prompt version and digest, per-turn retrieval and generation records, validation results and limitations without rerunning. Omit secrets and respect redistribution limits on abstracts. |
 
-### Distinguishing previous generated claims from published evidence
-**The hardest requirement, and the one that decides whether this is safe.** By turn three
-the model's context contains its own earlier prose, and a model asked to build on its own
-output will treat it as established. Required:
-* Prior turns enter the prompt in a **separate, explicitly labelled section** —
-  *previously generated interpretation, not evidence* — never interleaved with abstracts.
-* Prior *interpretations* enter as claims-with-provenance, never as findings.
-* Evidence ids stay stable across the conversation, so `[E7]` means the same paper in turn
-  one and turn five.
-* Validation runs per turn against the conversation's full evidence set, so a citation to
-  a paper retrieved in turn one is valid in turn four and a citation to nothing is still
-  removed.
-* **A new prompt variant is required.** `research-report-v2` is frozen and takes no prior
-  turns; a conversational variant is a new, unvalidated candidate and must be labelled as
-  one, exactly as `v2-context` and `v3-experimental` are today.
+### A citation can change its meaning across turns
 
-### Preventing unsupported claims from accumulating across turns
-Four mechanisms, in increasing cost:
-1. **Re-validate every turn against the full evidence set** — mechanical, already built,
-   just needs the wider set.
-2. **Never let a prior interpretation become a citation.** A turn may refer to what was
-   said before; it may not cite it as evidence. Enforceable in the validator: evidence
-   markers must resolve to retrieved papers, which they already must.
-3. **Carry a per-turn claim ledger** — each interpretation records the turn it first
-   appeared in and the evidence it rested on then, so a claim that has quietly lost its
-   support becomes visible.
-4. **Cap the chain.** After *n* turns (suggested: five) require a fresh retrieval, or
-   start a new conversation. Crude, effective, and honest about what it is for.
+If turn 1 assigns `E1` to paper A and turn 2 assigns `E1` to paper B, a literal
+reference to `E1` in the history is ambiguous. Resolve it by turn and stable paper
+key. To cite A again, include A's source text in the new evidence, assign a current
+ID and validate against that source. Each independent generation needs its own
+evidence payload. A previous answer or verified string cannot substitute for it.
+A matching excerpt still requires a reader to judge whether it supports the claim.
 
-Without at least 1 and 2, a conversation is a mechanism for laundering generated text into
-apparent evidence, which is the one thing this project has spent five phases refusing to do.
+Test ID collisions, missing abstracts, contradictory updates, failed refresh,
+expired snapshots, changed prediction digests and context overflow with offline
+fixtures. When the budget cannot accommodate the evidence, narrow the question or
+mark coverage incomplete. Never silently remove caveats or sources for retained claims.
 
-### Managing model context length
-Measured today: 4,687 prompt tokens, 1,572 output, 2,899 thinking, 9,158 total for one
-report with *k* = 12 abstracts. Abstracts dominate. Naively appending full turns would
-reach roughly 25,000 prompt tokens by turn four — within Gemini's window but increasingly
-expensive and increasingly self-referential. Recommended: send the **full abstracts once**
-(they do not change), then per prior turn send **only its summary and its interpretation
-headings**, not its full prose. That holds growth to a few hundred tokens a turn.
+### What reuse might save
 
-### Cost and request limits
-One Gemini request per turn, so a five-turn conversation costs five requests. The existing
-machinery mostly covers it — `GenerationGate`, `DailyBudget`, `SharedPause`,
-per-session allowances — but **the per-session allowance counts reports, and a
-conversation turn is a report**, so a hosted deployment would need a per-conversation turn
-cap as well, or one visitor exhausts the daily budget in one conversation.
-
-### Research conversation exports
-Extend rather than invent: a conversation export is the ordered turns with the header's
-invariants stated once and each turn's own provenance beneath it, in the same JSON and
-Markdown shapes. A reader must be able to see, for any claim, which turn produced it and
-what evidence existed at that point. The existing exports already carry everything needed.
-
-## Incremental strategy
-
-Four steps, each shippable, each useful on its own, in dependency order. **Steps 1 and 2
-are worth doing whether or not conversation is ever built.**
-
-**Step 1 — Extract the controller and introduce a store.** *(1–2 weeks.)* Move
-`generate()` / `_run()` out of `streamlit_app.py` behind a plain function over a request
-and a store protocol; implement the protocol with today's session dictionary so behaviour
-is unchanged. *Done when:* a report can be generated in a test with no Streamlit, and the
-application behaves identically.
-
-**Step 2 — Persist investigations.** *(1 week.)* A SQLite implementation of the same
-protocol on local installs; a saved-reports list; reopening a report with its full
-provenance. *Done when:* a report generated before a restart opens after it, byte-identical
-in its export. This alone removes the largest gap in [feature-inventory.md](feature-inventory.md).
-
-**Step 3 — Conversation structure, without a conversational prompt.** *(1–2 weeks.)*
-Group turns under a conversation with the immutable header; show them in order; carry the
-evidence store across turns and reuse it; display which queries were new. **Each turn is
-still generated independently** — the model does not see prior turns. The user gets
-continuity, evidence reuse and roughly 60 s a turn; the scientific risk is nil, because
-nothing new enters the prompt. *Done when:* a three-turn conversation exports as one
-document with per-turn provenance and no prompt change.
-
-**Step 4 — The conversational prompt variant.** *(2–3 weeks, and the only step with real
-scientific risk.)* A new labelled variant that receives prior turns in a separate
-*previously generated, not evidence* section; per-turn validation against the full
-evidence set; the claim ledger; the turn cap. **Gated on a reserved question set existing**
-(see the roadmap), because this is a prompt change and the Phase 4, 5A and 5B question sets
-are spent — without new held-out questions there is no way to show the conversational
-variant is not worse. *Done when:* the variant is evaluated against single-shot v2 on the
-new set with a recorded result, whichever way it comes out.
-
-**Total: five to eight weeks**, of which the first three weeks are architecture work that
-is valuable regardless and carries no scientific risk at all.
+In [one deployment run](scientific-computing-opportunities.md#deployment-observations)
+search and document embedding took 35.8 + 26.9 = 62.7 seconds. Avoiding both entire
+stages would remove about a minute **in that example** before accounting for lookup,
+freshness checks and reranking. The app has no measured follow-up speedup. A reuse
+experiment must also compare evidence coverage, stale records and answer quality.

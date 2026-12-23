@@ -19,22 +19,22 @@ and **no**, and each one cites what it rests on.
 | Investigate an individual prediction | partly | no | no | yes | no |
 | Inspect supporting and contradictory publications | partly | partly | partly | partly | no |
 | Tell direct evidence from contextual | partly | partly | no | partly | no |
-| Ask a follow-up question | **no** | **no** | **no** | **no** | **no** |
+| Ask a question that refers back to an earlier answer | **no** | **no** | **no** | **no** | **no** |
 | Continue a previous investigation | **no** | **no** | **no** | **no** | **no** |
 | Compare predictions | no (CLI only) | no | no | partly (CLI) | no |
 | Save and reopen research | **no** | **no** | **no** | **no** | **no** |
 | Export findings with provenance | yes | yes | yes | yes | yes |
 | Tell measured biology from generated interpretation | yes | partly | partly | yes | partly |
 
-Four rows are **no** for everyone. Three of them — follow-up, continuation, saving — are
-the same missing capability seen from three angles, and they are the roadmap's first item.
+Three rows are **no** for everyone. Saving and continuing an investigation require
+history. Interpreting a contextual follow-up requires additional capabilities.
 
 ## 1. The computational biologist
 
 Reads perturbation screens, knows what a residual is, and will check the provenance before
 the prose.
 
-**What works.** The Provenance tab is what this user wants and is complete: checksums, the
+**What works.** The Provenance tab is useful for inspecting checksums, the
 source commit, a modified flag, prompt version and hash, settings, latency, token usage,
 every query with its result count and the validation log (screenshots 10 and 11). The
 distinction between a residual and a change versus control is stated at the top of the
@@ -42,14 +42,13 @@ Prediction tab rather than buried. The JSON export carries all of it.
 
 **Friction.** The ranked-token chart carries no magnitudes, which is correct and still
 reads as a chart with an axis missing. The Publications tab cannot be sorted or filtered,
-so checking "which retrieved papers were ignored" means reading twelve cards in sequence —
-and in the shipped example the top-ranked paper is marked **not cited** (screenshot 7),
-which is exactly the case this user came to inspect. Papers ranked below *k* exist in the
-index and are not shown at all.
+so the user reads the example's twelve cards in sequence. Screenshot 7 shows an
+uncited top-ranked paper. Its links are available for review. Similarity alone cannot
+establish whether the paper should have been cited. The report omits unselected candidates.
 
-**Missing.** A second question costs another full pipeline run and discards the first
-report's context. Nothing can be saved. `scripts/compare_predictions.py` exists but is not
-reachable from the interface.
+**Missing.** A new report receives no previous turn, even when earlier results remain in
+the session. Downloads survive but cannot be reopened in the app.
+`scripts/compare_predictions.py` is available through the CLI.
 
 **Incorrect assumption the product makes about them.** That they want one polished report.
 This user wants to interrogate one report, and the interface offers no interrogation
@@ -71,9 +70,8 @@ caveat above the decoded values is a 150-word paragraph (screenshot 9) that this
 will skip, and the figure most likely to be misread — a bar chart of decoded expression
 values — sits immediately beneath it.
 
-**Missing.** No way to keep a single hypothesis. No way to ask "what about HBZ
-specifically?" — the question that follows naturally from reading one. Nothing links a gene
-in the token list to the evidence items that mention it, although both are on the page.
+**Missing.** A reader can ask a standalone question about HBZ. There is no way
+to attach it to an earlier hypothesis or filter the evidence by gene from the chart.
 
 **Incorrect assumption.** That `supports` is a reliable label. It is the model's judgment,
 it skews generous, and `docs/limitations.md` records named cases of indirect and
@@ -95,13 +93,13 @@ The distinction between "verified" (the words are in that abstract) and "support
 paper backs the claim) is the single most important thing for them to grasp and is carried
 by a grey caption and an expander.
 
-**Missing.** Any sense of progression: no second example, no guided path, no way to keep
-what they read. The Tutorial is good and lives in `docs/`, not in the application.
+**Missing.** Any sense of progression: no second example, no guided path, no way to resume
+in the app. The Tutorial is good and lives in `docs/`, not in the application.
 
 **Incorrect assumption.** That a reader who sees "Supports (2) · Contradicts (0)" will not
 read it as a score. Those four numbers are the largest type on the Report tab (screenshot
-3), and on mobile they stack into six full-height blocks (screenshot 14) — the most
-prominent thing in the report is the least validated thing in it.
+3), and they stack below status and evidence strength on mobile. In screenshot 14
+the caveat falls outside the visible area.
 
 ## 4. The ML researcher evaluating CellGemma
 
@@ -109,10 +107,11 @@ Here for the model, not the biology.
 
 **What works.** Best served of the five. The raw generated text is shown verbatim beside
 the parsed table; the decoder investigation is documented to a level most repositories
-never reach (`docs/decoder-direction-caveat.md`, `docs/phase3/findings.md`); the sign
-disagreement is quantified (25/25 alone, 25/25 in context, 273/512 overall, 0/64 in the
-bottom quarter) rather than hidden; the full-length generation, the reproduction comparison
-and the factorial decoder probe are committed with checksums.
+never reach. In [Phase 3](../phase3/findings.md), the first 25 entries of one
+512-entry generation show **0/25 sign agreement**
+when decoded alone and **25/25** within that generation. Overall agreement is
+273/512, with 0/64 in each direction list's bottom quarter. The separate T4
+reference is a different generation.
 
 **Friction.** The most valuable artifacts are in `benchmarks/` and `docs/`, not in the
 application; the experimental 512-entry prediction cannot be viewed in the interface at
@@ -134,7 +133,7 @@ before anything else, and the prediction banner repeats that the question does n
 CellGemma (screenshot 2). That is the key misconception and it is pre-empted twice.
 
 **Friction.** The first screen is about 560 words of product copy across eight cards and two intro paragraphs, plus two further explanatory paragraphs below them (screenshots 1 and 2);
-on mobile the introduction alone runs about two and a half screens before any control
+the introduction extends beyond the first mobile viewport
 (screenshot 13). The first interactive element below the fold is a mode radio in a sidebar
 that is **collapsed by default on mobile**, so the primary navigation is behind a `»`.
 
@@ -157,11 +156,9 @@ present, honest and extensive, and they are below the content they qualify.
 
 ## What all five need and none has
 
-1. **A second turn.** Every profile has an obvious follow-up question, and for every one of
-   them the only route is to retype into the same box and spend another full pipeline run
-   that knows nothing about the first.
-2. **Somewhere for the work to live.** Reload the page and it is gone. The CLI can keep a
-   report; the application cannot.
-3. **A way into the literature.** Twelve static cards is a list, not an exploration, and
-   the one case that most needs exploring — a top-ranked paper the model did not cite — is
-   visible in the shipped example and cannot be acted on.
+1. **Follow-up.** Each question must be self-contained. A new subject affects ranking
+   without changing the reference acquisition queries.
+2. **Continuity.** Users can export reports. They lack a named investigation they can
+   reopen with the original prediction and evidence intact.
+3. **Exploration.** Readers can open links from the example's twelve cards. Search and
+   citation filters would help them choose what to inspect.

@@ -11,13 +11,10 @@ blocks is what makes a roadmap possible without weakening any of them.
 ## The ten preserved limitations
 
 ### 1. Unresolved CellGemma split membership
-Whether **MYC** was in the K562 training partition or in the quarantined held-out pool for
-the released checkpoint is **not published**. The technical report documents the holdout
-rule (§M.2.3) and not its membership; `docs/phase6d2a/cellgemma-documentation-audit.md`
-records this as unknown, and `docs/phase6d2a/maintainer-inquiry-draft.md` is the prepared,
-unsent question.
-**Blocks:** any statement that a result on this prediction is held-out generalization — in
-*either* direction. **Does not block:** anything in the application.
+The [public documentation audit](../phase6d2a/cellgemma-documentation-audit.md)
+records the holdout rule but no list of members. The materials available in the
+repository cannot establish MYC's split status. No held-out generalization claim
+follows. An investigation can still display the reference and its provenance.
 
 ### 2. Decoder feature-encoding uncertainty
 Two first-party sources disagree: the technical report describes the decoder's directional
@@ -41,8 +38,8 @@ committed 25-entry prediction's use as a ranked, signed token list.
 Phase 6D.2A found **no qualifying independent dataset within the documented search scope**
 (final classes A 0, B 0, C 4, D 12). This is not a claim that none exists; six limitations
 on the search are recorded.
-**Blocks:** every claim of validation. **Does not block:** development, which is the point
-of this document.
+This blocks a claim of independent biological validation. It leaves software
+testing and usability evaluation open.
 
 ### 5. E1 remains external proxy agreement
 The §0.2 compatibility conditions are assessed one at a time; the two that bear on E1's
@@ -61,18 +58,32 @@ a result. **Does not block:** displaying decoded values **as experimental**, whi
 application already does correctly.
 
 ### 7. Pending human retrieval annotation
-`benchmarks/phase5b/`: the 144-pair pilot is prepared, the analysis plan is written with a
-dated pre-annotation clarification, and **"No human has annotated."**
-**Blocks:** any claim about retrieval quality beyond the proxy-graded measurements already
-recorded — including the uncomfortable one, that the full strategy ranked **last of three
-rankers** (P@5 0.343 against 0.514 and 0.457), cause not isolated. **Does not block:**
-building retrieval *features*; it blocks claiming they are better.
+Phase 4 reported provisional P@5 of 0.343 for the full strategy versus 0.514
+and 0.457. [Phase 5A](../phase5a/findings.md) tested R1. Removing gene-group
+ranking texts improved proxy results. Dropping forced diversity left all 22 top-12
+lists unchanged. Candidate pools varied. The R2 sort explanation was withdrawn
+because the service already defaults to relevance.
+
+[Phase 5B](../phase5b/findings.md) found identical measured metrics across candidate
+depths on both splits. The equal-pool experiment compared five rankers over 424
+papers. Lexical and semantic graders favored methods sharing their similarity
+functions. Corrected full-depth fusion placed in the top two across both graders
+and splits. That stability cannot establish relevance. No replacement was selected.
+
+The [frozen human analysis plan](../../benchmarks/phase5b/human_label_analysis_plan.md)
+distinguishes a 144-pair feasibility pilot (45–50% coverage per method) from the
+316-pair union covering every method's top five. Neither has human labels at this
+baseline. Only the latter supports a planned comparison, subject to adequate
+judgments, uncertainty and disagreement rules.
 
 ### 8. Pending human evaluation of scientific interpretations
-`docs/phase5c/findings.md`: **"No real Gemini report has been scored against this taxonomy
-by a human."**
-**Blocks:** any accuracy figure for evidence labels or interpretations. **Does not block:**
-shipping them with the qualifications already in place.
+
+[Phase 5C](../phase5c/findings.md) exercises deterministic checks on synthetic
+fixtures. A real quote may still reverse the source's meaning when removed from
+context. No qualified human assessment of real reports is available here. The
+[comparison design](../../benchmarks/phase5c/live_protocol.md) requires fresh
+questions, qualified reviewers, an authorized budget and a shared-evidence runner.
+A retrieval label cannot settle whether a generated interpretation is faithful.
 
 ### 9. The restriction on activating additional genuine predictions
 Phase 6B's standing requirement, reaffirmed in Phase 6C: **no additional genuine prediction
@@ -101,20 +112,16 @@ per turn (see [conversational-research-design.md](conversational-research-design
 
 | Proposed feature | Blocked by | Verdict |
 |---|---|---|
-| Report persistence and saved investigations | nothing | **Proceed.** Storing a report changes no scientific claim |
-| Conversational follow-up, **structure only** (step 3: no prompt change, no prior turns in the prompt) | nothing | **Proceed.** Each turn is still an independent, validated report |
-| Conversational follow-up, **with a conversational prompt** (step 4) | **10**, and the spent question sets | **Proceed only with safeguards**: prior turns in a separate *previously generated, not evidence* section; per-turn validation against the full evidence set; a claim ledger; a turn cap; a **new reserved question set** before the variant may be called no worse than v2 |
-| Interactive literature exploration (sort, filter, drill, papers below *k*) | **7** for any *claim*, nothing for the feature | **Proceed.** Showing more of what was retrieved adds no claim. Do not add a relevance score that implies validated quality |
-| Research workspaces | nothing | **Proceed** |
-| In-application prediction comparison | **9**, and Phase 6C prerequisites 1–3 | **Do not build.** With only one genuine prediction plus labelled fixtures, a comparison UI would invite exactly the misreading the Phase 6C limitations exist to prevent |
-| Activating a second genuine prediction | **9**, **1**, **2**, **3** | **Blocked.** The gate is scientific and compute cannot remove it |
-| Interface improvements, mobile, line length, terminology | nothing | **Proceed** |
-| Recording the embedding device in provenance | nothing | **Proceed.** It closes a provenance hole |
-| Europe PMC concurrency | nothing scientific | **Proceed**, with the assertion that the retrieved set and the resulting evidence selection are identical |
-| Retrieval improvements (the R1 ablation, the R2 sort) | **7**, and spent question sets | **Blocked until a new reserved question set exists.** Writing the questions *before* any change is the first step, and it is cheap: the frozen 424-paper pool supports new questions with no new fetching |
-| Human annotation (retrieval and interpretation) | nothing but effort | **Proceed. This is the highest-value unblocking move in the project** |
-| Accelerator benchmarking of CellGemma | **9** | **Blocked.** Faster generation of predictions that may not be activated has no scientific value |
-| A public hosted deployment | nothing new; operational only | **Proceed if wanted**, with the known in-memory budget and cache caveats |
+| Saved investigations | Privacy and integrity | Review opt-in local storage separately. Keep personal keys out, test deletion and verify identity before resuming. |
+| Grouped reports | 10 | Keep each request independent. State that earlier turns are unavailable to the model. |
+| Reuse, new queries and contextual prompts | 7, 8, 10 | Review each separately. Record the exact evidence supplied, keep prior prose separate, validate each turn and use fresh questions for comparative claims. |
+| Publication filters (E4A) | 7 for quality claims | Filter selected evidence with stable IDs. Display uncited records without assuming a missed citation. |
+| Wider candidates (E4B) | Missing records, rights, retention | Define a separate candidate record before offering a wider view. |
+| In-app comparison and new genuine predictions | 9 and Phase 6C prerequisites | Defer the UI. Keep activation blocked. Descriptive CLI metrics confer no biological direction or magnitude agreement. |
+| Interface and device provenance | 10 | Keep limitations adjacent to model judgments. Record observed device or unknown. |
+| Concurrent queries | Ordering, service limits and partial results | Test first against deterministic offline responses. Timing benefits remain hypothetical. |
+| Retrieval or prompt selection | 7, 8 and spent splits | Keep defaults. Use fresh evaluation questions and appropriate human review before comparative claims. |
+| Hosting and accelerators | Separate operational decisions | Defer. Neither resolves scientific eligibility. |
 
 ## Product risks that are not scientific
 
@@ -130,12 +137,11 @@ per turn (see [conversational-research-design.md](conversational-research-design
    spending controls silently reset. Mitigation: `docs/step4-limits-and-cache.md` already
    says the counters are not the financial safeguard — the Google project's own
    configuration is.
-4. **All reserved question sets are spent.** Risk: any retrieval or prompt change is
-   unevaluable, and the temptation is to ship it anyway. Mitigation: write new questions
-   before the change, every time.
-5. **The most prominent number in the interface is the least validated.** The four
-   relationship counts are the largest elements on the Report tab. Mitigation is in
-   [ux-audit.md](ux-audit.md) and costs one string per group heading.
+4. **Existing reserved splits are spent.** They support regression tests and
+   documented corrections. New confirmatory comparisons need fresh questions frozen
+   before selection.
+5. **Relationship counts dominate the Report tab.** Put the model-judgment qualifier
+   alongside each count and check the mobile layout. See [UX audit](ux-audit.md).
 
 ## What must not change
 

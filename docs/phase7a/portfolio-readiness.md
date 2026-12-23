@@ -6,7 +6,7 @@ most important part of this document.
 
 ## What the repository actually contains
 
-11,546 lines of application and library code, 986 tests passing offline in 62 s with no
+11,546 lines of application and library code, 986 tests passing offline with no
 key, index, model download or network; four CI jobs on Ubuntu and Windows; 80
 documentation files, including 41 phase research records across eleven phase directories; checksummed prediction
 artifacts; eleven reproducible comparison examples; four releases; and a documented,
@@ -20,18 +20,15 @@ different failure modes. Schema-constrained generation with a single retry and b
 timeouts. Provider and embedder as protocols with offline implementations — the reason the
 whole suite runs with no network. Prompt versioning with a content hash, frozen in
 production, with two labelled unvalidated candidates kept separate. A cache identity that
-includes the prompt variant, so a prompt change cannot silently serve stale output. A
-measured retrieval evaluation that found the shipped strategy **worse than a trivial
-baseline** and said so.
+includes the prompt variant and template digest. The application loads precomputed
+CellGemma results. The generation experiments are separate.
 
-**Needs more evidence.** No human-labelled quality figure exists for retrieval or
-interpretation; both pilots are prepared and unannotated. No A/B comparison between prompt
-variants. No latency or cost figures outside the discontinued test deployment.
-
-**Avoid claiming.** That retrieval quality is good — the only measurement says the full
-strategy ranked **last of three** (P@5 0.343 against 0.514 and 0.457) and the cause was
-never isolated. That the system is evaluated end to end. That any prompt variant is better
-than another.
+**Evidence boundary.** Phase 4's provisional P@5 (0.343 versus 0.514 and 0.457)
+motivated [Phase 5A ablations](../phase5a/findings.md). [Phase 5B](../phase5b/findings.md)
+then tested candidate depth and equal-pool rankers. Results depended on the proxy
+grader. No strategy earned a default change. A human retrieval pilot is prepared.
+The interpretation comparison remains a design. Neither yields a human quality
+figure today. No prompt superiority or end-to-end scientific accuracy is established.
 
 ## 2. Applied AI engineering
 
@@ -85,9 +82,9 @@ by dated pre-data amendments. A dataset-discovery audit that screened candidates
 completion and **returned an empty qualifying set** rather than substituting a
 training-family dataset.
 
-**Needs more evidence.** No comparison with measured expression, anywhere. One cell, one
-run, one perturbation, 25 genes. No pathway or enrichment analysis (assessed, not
-implemented).
+**Needs more evidence.** The app's genuine reference uses one cell, one perturbation
+and 25 signed entries. Phase 4's training-family consistency check and the separate
+full-length generation study do not establish independent biological validation.
 
 **Avoid claiming.** Biological validation of anything. That literature agreement is
 evidence the prediction is correct. That the decoded values mean anything quantitatively.
@@ -98,10 +95,10 @@ That the 25-gene list says anything about genes further down.
 **Demonstrable, and the clearest signal in the repository.** Eleven phases of records in
 which negative results are reported as prominently as positive ones: a ranker that lost to
 its own embedder, a decoder whose signs invert, a dataset search that found nothing
-qualifying. Pre-registration discipline — protocols frozen before data, reserved question
-sets held out, spent sets declared spent and never reused. Dated corrections rather than
-silent edits, including corrections to published articles. Provenance as a first-class
-artifact: checksums, commits, a modified flag, model and prompt versions, every query and
+qualifying. Protocols distinguish exploratory work, spent splits and the need for
+fresh reserved questions. Corrections are dated and retain the earlier findings.
+The repository records provenance for each run, including available
+artifact checksums, commits, modification status, model and prompt versions, each query and
 its count. Reproducibility that is actually checked — eleven comparison examples regenerated
 byte for byte by a test. An explicit refusal to promote an inference to a documented fact,
 carried through hundreds of pages.
@@ -124,26 +121,23 @@ verifies the embeddings *and* the resulting evidence selection are unchanged. Cr
 reproduction reported with its disagreement intact (T4 against M4 Pro: 22 of 25 genes,
 12 of 25 positions, cause not established).
 
-**Needs more evidence — and this is the weakest category.** No GPU or TPU work completed:
-TPU v6e verification is blocked on hardware availability and `benchmarks/tpu_smoke/` is a
-smoke test. No parallelism anywhere — four HTTP requests are sequential, embedding batches
-are sequential, the test suite is single-process. The embedding device is never even
-recorded. As [scientific-computing-opportunities.md](scientific-computing-opportunities.md)
-shows, the application is network- and provider-bound: local compute is ~18% of a report,
-and the one workload with a real accelerator argument is blocked for scientific reasons.
+**Needs more evidence.** The T4 and M4 Pro runs demonstrate execution and output
+differences under different conditions. A controlled device speedup or TPU result
+requires separate evidence. The app does not record the actual embedding device.
+In [one 151-second deployment run](scientific-computing-opportunities.md#deployment-observations)
+embedding accounted for 26.9 seconds. Other runs had different stage shares.
 
-**Avoid claiming.** Accelerator or HPC experience from this repository. Performance
-engineering — nothing has been optimized, and the audit found the main opportunity is
-making four HTTP requests concurrent, which involves no accelerator at all.
+**Avoid claiming.** A measured concurrency benefit, a general local-compute ceiling
+or a controlled accelerator comparison.
 
 ## The three claims that are genuinely strong
 
 1. **"I built a RAG system where the validation layer is the product, and I can show you
    every check it makes and every check it does not."** Unusual, verifiable in the code,
    and visible in the running application.
-2. **"I ran a measured evaluation of my own retrieval strategy, found it worse than a
-   trivial baseline, published that, and did not quietly change it."** Rare, and more
-   persuasive than a good number would be.
+2. **“I tested retrieval against provisional graders, found that rankings depended
+   on the grader, and kept the released default.”** The equal-pool experiment and
+   the corrected fusion analysis make that decision inspectable.
 3. **"I designed a biological validation protocol, froze it before seeing data, searched
    for a dataset, found none that qualified, and reported the empty result rather than
    substituting a training-family dataset."** This is the single most distinguishing thing
@@ -152,24 +146,17 @@ making four HTTP requests concurrent, which involves no accelerator at all.
 ## The three claims to avoid
 
 1. Anything about biological validation. The protocol exists; the validation does not.
-2. Anything about retrieval or interpretation quality. The pilots are prepared and
-   unannotated; no human has labelled a single pair or report.
-3. Anything about accelerators, HPC or performance engineering from this project.
+2. Human-confirmed retrieval quality or interpretation accuracy. The 144-pair
+   pilot covers feasibility only. Human assessment of interpretations is separate.
+3. A measured hardware speedup or production-scale capacity.
 
 ## Highest-value remaining work
 
-**For actual researchers** (in order): report persistence and saved investigations;
-conversational follow-up, structure first; an explorable Publications tab; the human
-annotation that turns "we do not know if this is any good" into a number. These are
-roadmap items E2, E3, E4 and E5.
+Demonstrate the [local workflow](development-roadmap.md) first. Save a report by
+choice, reopen its provenance after restart, inspect the selected papers and group
+independent questions. Test the privacy and error paths as carefully as the successful
+path. Present the resulting demonstration as software evidence.
 
-**For a technical audience**, the same four items, for a different reason: each one turns
-something currently only visible in `docs/` into something visible in the product. The
-repository's best qualities — provenance, honest negative results, pre-registration — are
-largely invisible to someone who runs the app for five minutes, and the fastest way to fix
-that is to make the application itself do what the documents promise: keep the work, follow
-the question, show the evidence.
-
-**One addition for both audiences:** E5 (human annotation) is the only item that produces
-a *number* the project has never had. A single honest quality figure, even a poor one, is
-worth more to both audiences than another feature.
+For a scientific audience, report pilot feasibility, comparative retrieval and
+interpretation assessment separately, with their own denominators and limitations.
+Independent biological validation still requires an eligible dataset.

@@ -19,46 +19,41 @@ was recruited, observed or surveyed.
 No Gemini request, Europe PMC request, model download, dataset acquisition, inference or
 accelerator execution took place. External expenditure: **$0**.
 
-## The five findings that matter
+## What a researcher can do today
 
-1. **The product is complete for one question type and has no second step.** Every
-   capability in the original vision except conversational research is implemented and
-   reachable; what is missing is not a component but a *loop*. A researcher can ask one
-   question and read one report; asking a second discards everything the first established
-   and re-runs the whole pipeline from Europe PMC. See
-   [feature-inventory.md](feature-inventory.md) and
-   [conversational-research-design.md](conversational-research-design.md).
-2. **Nothing a researcher produces survives the browser tab.** Reports live in
-   `st.session_state` and nowhere else; there is no save, no reopen, no history, no
-   workspace. The CLI writes to `data/reports/` — the application does not. This is the
-   single largest gap between what the application does and what the people it is built
-   for do all day.
-3. **Two finished capabilities are invisible in the interface.** Prediction comparison
-   (1,307 lines, 77 tests) and multi-prediction selection exist and work, but comparison is
-   CLI-only by instruction and selection appears only when a local registry is configured.
-   The shipped surface is narrower than the built surface.
-4. **The architecture is sound for what it does and is the binding constraint on what
-   comes next.** Streamlit's whole-script rerun model and session-scoped state are an
-   excellent fit for one-shot report generation and a poor fit for multi-turn research. The
-   recommendation is **not** to migrate: it is to move state out of `st.session_state`
-   behind a persistence interface first, which is the part a migration would need anyway.
-   See [architecture-audit.md](architecture-audit.md).
-5. **The scientific limitations block less than they appear to.** Of the ten standing
-   limitations, none blocks conversational research, saved investigations, literature
-   exploration or interface work; they block exactly three things — activating a second
-   genuine prediction, reporting biological directional agreement, and any claim of
-   validation. See [scientific-risks.md](scientific-risks.md).
+1. **Ask separate questions about a prediction.** A session can hold several reports and
+   reuse a matching request. The model receives no previous turn. A new topic changes
+   ranking but leaves the reference prediction's four Europe PMC searches unchanged.
+   See the [worked example](conversational-research-design.md#four-questions-one-search-plan).
+2. **Keep exports, but lose the in-app history on reload.** Users can download JSON and
+   Markdown. Local index mode can save papers. A limited hosted cache can serve eligible
+   reports across sessions. None provides a named investigation that can be reopened.
+   See [state lifetimes](architecture-audit.md#state-lifetimes).
+3. **Inspect selected papers.** The historical example shows twelve cards. The highest
+   ranked paper has no citation, which invites inspection. Relevance to a particular
+   claim requires judgment. The report omits the wider candidate list.
+4. **Use different tools for different tasks.** A local registry enables prediction
+   selection. Comparison is available through the CLI and library. Keep Streamlit for
+   now and review controller extraction separately from opt-in local storage.
+5. **Evaluate different claims separately.** Offline tests can establish workflow
+   behavior. The 144-pair pilot is designed to test feasibility. Comparative retrieval,
+   interpretation quality and independent biological validation each need separate
+   evidence. See the [release criteria](development-roadmap.md#three-separate-decisions).
+
+The proposed changes are planning estimates. This audit implements none of them.
+The roadmap uses E1 and E2 as engineering item IDs. In the scientific status below,
+E1 and E2 refer to the Phase 6D.1 endpoints.
 
 ## Documents
 
 | Document | What it contains |
 |---|---|
-| [product-vision.md](product-vision.md) | The six intended capabilities, each marked achieved, partial, deferred, superseded or missing; scope drift; historical ambition against current capability |
+| [product-vision.md](product-vision.md) | Six intended capabilities, their availability and the remaining gaps |
 | [feature-inventory.md](feature-inventory.md) | Twenty-six features, each with status, source files, four accessibility columns, tests, limitations, what is missing and a priority |
 | [researcher-workflows.md](researcher-workflows.md) | Five researcher profiles against twelve capabilities, with the friction, missing capabilities, confusing terminology and incorrect assumptions found |
 | [ux-audit.md](ux-audit.md) | Eighteen aspects of the running application, with seventeen screenshots |
 | [architecture-audit.md](architecture-audit.md) | The execution path end to end, a diagram of the current implementation, coupling, bottlenecks, and the Streamlit question answered against explicit requirements |
-| [conversational-research-design.md](conversational-research-design.md) | What follow-up questions would require, nine design areas, and a four-step incremental strategy |
+| [conversational-research-design.md](conversational-research-design.md) | A four-question trace, four separate proposals and nine design checks |
 | [scientific-computing-opportunities.md](scientific-computing-opportunities.md) | Nine candidate workloads, measured against hypothetical, and the experiment that would establish each benefit |
 | [scientific-risks.md](scientific-risks.md) | The ten preserved limitations, what each blocks, and what may proceed with which safeguard |
 | [development-roadmap.md](development-roadmap.md) | Prioritized phases with benefit, complexity, dependencies, risks, effort, measurable outcome and acceptance criteria; the shortest credible path to v1.0 |

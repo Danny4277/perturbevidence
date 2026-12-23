@@ -28,10 +28,10 @@ wants. A `max-width` on the prose blocks alone would fix it in `app/styles.py`.
 
 At 375 px (screenshots 13, 14, 15): the sidebar collapses behind a `»` affordance at the
 top left, so **mode selection — the primary navigation — is hidden by default**. The
-introduction occupies about two and a half screens before any control. The badge row
-stacks into six full-height blocks, so Status, Evidence strength and four counts fill a
-screen and a half on their own. The ranked-token chart survives well (screenshot 15): the
-two-column layout holds and the labels stay legible.
+introduction occupies substantial space before the report. In screenshot 14, status,
+strength and four counts stack vertically. All six fit within the visible capture, while
+the qualification below them is out of view. Screenshot 15 retains a legible two-column
+ranked-token chart.
 
 **Issue.** Nothing is broken, and nothing is adapted. This is a desktop layout reflowed.
 
@@ -49,10 +49,9 @@ is the Markdown export.
 
 ## Navigation
 
-Four modes in a radio, four tabs, deep links, and expanders for secondary content. Flat,
-predictable and correct for the current scope. There is **no navigation between reports**,
-because there is nothing to navigate between — a direct consequence of session-only
-persistence.
+The sidebar switches modes and the tabs show four views of the current report.
+Several reports may coexist in session state. A matching request can retrieve one,
+but there is no navigable history or saved investigation list.
 
 ## Visual hierarchy
 
@@ -60,7 +59,7 @@ Mostly clear: product identity, then introduction, then cards, then the predicti
 then tabs. One inversion matters: on the Report tab the four relationship counts are the
 largest elements (screenshot 3) and are the **least validated** content in the report. The
 caveat that they are the model's judgment sits below them in grey caption type. The same
-inversion is worse on mobile, where the counts occupy a screen and a half.
+inversion is particularly visible in the mobile capture (screenshot 14).
 
 ## Typography
 
@@ -91,10 +90,9 @@ decoded residual and decoded LFC (screenshot 9).
   decoded, with white reserved for interface accents so no control can be read as data.
   The pair is a warm/cool polarity pair, which is the right choice for a signed quantity,
   and `app/styles.py` records that it was validated against the surface.
-* **Issue.** Direction is carried by colour *and* by an explicit label on every point, so
-  colour is not load-bearing — good. But the legend text (`Positive residual (+)`) and the
-  axis title (`Rank (1 = strongest)`) use "strongest", which the limitations explicitly say
-  the order does not establish.
+* **Issue.** The legend names the sign. The axis title `Rank (1 = strongest)`
+  suggests a strength claim. Prefer “Token order (1 = first)” and keep the sign
+  visible in text.
 
 ## Accessibility
 
@@ -127,9 +125,8 @@ suggestion buttons and the Generate button, which keeps the page's shape stable.
 
 ## Empty states
 
-Two are good: live mode with no key (screenshot 12), and the ready-but-unasked state, which
-says what a report will cost in time and requests. One is missing: there is no empty state
-for "you have no saved reports", because there is no saving.
+Live mode explains the missing key (screenshot 12). The ready state gives a time
+estimate and oversimplifies request counts. The app lacks a saved investigation list.
 
 ## Report readability
 
@@ -141,24 +138,25 @@ at a glance which caveats the model volunteered and which the system imposes.
 
 ## Publication exploration
 
-The weakest interactive surface. Twelve static cards with title, authors, journal, year,
-three links, a score, a cited/not-cited badge, the `Found by:` ranking texts and verified
-excerpts (screenshot 7). No sort, no filter, no search, no grouping, and no access to
-papers ranked below *k*. In the shipped example the top-ranked paper is **not cited**,
-which is the documented failure mode and the thing a researcher most wants to pull on.
+The historical example has twelve static cards with source links, scores, citation
+badges and ranking text labels. In screenshot 7, a reader can open the first paper's
+links to consider its relevance. Its uncited status alone does not demonstrate an
+omission. Search and filters could work on the cards today. Showing unselected
+candidates would require additional data outside the report.
 
 ## Prediction presentation
 
 Correct and careful: the residual caveat is stated above the chart, not below it; decoded
 values are a separate section marked experimental; the raw model output is shown verbatim;
-the agreement counts (25/25, 14/25) are stated as facts rather than hidden. The one gap is
-interactivity — no gene on this tab links to anything on the others.
+the reference shows sign **disagreements** against decoded residuals (25/25)
+and final LFC (14/25). These are different comparisons from the full-length study.
+A gene on this tab cannot yet filter other tabs.
 
 ## Provenance presentation
 
-Complete and well organised into Experimental context, Prediction, Generation and Retrieval
+The tab groups Experimental context, Prediction, Generation and Retrieval
 (screenshots 10, 11), including the full query strings and per-query result counts. One
-field is absent across the whole application: **the device used for embedding**. The
+gap is **the device used for embedding**. The embedding model revision is also missing. The
 application never passes `device` to `SentenceTransformerEmbedder`, so sentence-transformers
 chooses, and no report records what it chose.
 
@@ -169,10 +167,14 @@ it. The single highest-value change is to put the example in front of the explan
 
 ## Research-workflow discoverability
 
-Low, because there is little workflow to discover. A user can find: ask a question,
-read four tabs, download two files. A user cannot discover prediction comparison (CLI
-only), prediction selection (only with a registry configured), or any way to keep work —
-and two of those three are finished features.
+Downloads are available from the Report tab. A saved file cannot be reopened
+inside the app. Selection requires a local registry. Prediction comparison remains
+available only through the CLI and library.
+
+The empty live view promises one Gemini request per report
+(`app/streamlit_app.py:839–842`). Reuse may cost zero requests and a retry can
+raise the count to two. Suggested copy for a future UI change is “A fresh report
+can require up to two Gemini requests. Reusing a report sends none.”
 
 ## Priorities from this audit
 
@@ -180,8 +182,8 @@ and two of those three are finished features.
 the evidence group headings rather than a caption below the counts. Add sort and filter to
 the Publications tab. Record the embedding device in provenance.
 
-**P2.** A mobile-first pass at the onboarding, with the example above the explanation and
-the badge row kept horizontal. Rename *verified* to *quote checked*. Link genes to the
+**P2.** A mobile-first pass at the onboarding, with the example above the explanation.
+Keep the model-judgment qualifier adjacent to the counts even when they wrap. Rename *verified* to *quote checked*. Link genes to the
 evidence that mentions them.
 
 **P3.** A light theme — real work, because the palette must be re-stepped and re-validated

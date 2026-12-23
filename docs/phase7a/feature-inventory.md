@@ -13,8 +13,8 @@ reason. The four columns are:
 * **CLI** — reachable from a script in `scripts/`.
 * **Library only** — importable and tested, with no user surface at all.
 
-Priorities are **P1** (needed for a credible v1.0), **P2** (clear value, not blocking),
-**P3** (optional).
+P1 marks high priority within a track, P2 a later improvement and P3 an option.
+The [roadmap](development-roadmap.md) separates software readiness from scientific evaluation.
 
 ---
 
@@ -22,7 +22,7 @@ Priorities are **P1** (needed for a credible v1.0), **P2** (clear value, not blo
 **Status:** complete. **Files:** `app/streamlit_app.py:50-80`, `app/content.py`, `app/views.py:51-103`, `app/styles.py`.
 **Hosted UI** yes · **Local UI** yes · **CLI** no · **Library only** no.
 **Tests:** `tests/test_app.py`, `tests/test_hosting_app.py`, `tests/test_branding.py`.
-**Limitations:** about 560 words of product copy across the introduction and the eight cards, plus two further explanatory paragraphs, before the first action; on a 375 px viewport the introduction alone is about two and a half screens (screenshot 13). The four value cards and the four mode cards repeat each other's content.
+**Limitations:** about 560 words of product copy across the introduction and the eight cards, plus two further explanatory paragraphs, before the first action; the introduction extends beyond the first mobile viewport (screenshot 13). The four value cards and the four mode cards repeat each other's content.
 **Missing:** no progressive disclosure, no "show me an example now" shortcut above the fold.
 **Priority:** P2.
 
@@ -38,7 +38,7 @@ Priorities are **P1** (needed for a credible v1.0), **P2** (clear value, not blo
 **Status:** complete. **Files:** `src/pipelines/research_pipeline.py:356` (`run_research`), `app/streamlit_app.py:432-666`.
 **Hosted UI** yes · **Local UI** yes · **CLI** yes (`scripts/research_report.py`) · **Library only** no.
 **Tests:** `tests/test_research_pipeline.py`, `tests/test_phase6b_integration.py`, `tests/test_hosting_app.py`.
-**Limitations:** one Gemini request per report, 110–198 s end to end as measured in the discontinued test deployment, one report at a time, not reproducible word for word.
+**Limitations.** Three complete-coverage deployment runs took 110–198 s with one or two Gemini requests. Cache hits can avoid generation. The deployment was discontinued. See [measured conditions](scientific-computing-opportunities.md#deployment-observations).
 **Missing:** no streaming of the report as it is written; the user watches a status box for two to three minutes.
 **Priority:** P1 for the follow-up turn (feature 24), not for the single-shot path, which works.
 
@@ -46,7 +46,7 @@ Priorities are **P1** (needed for a credible v1.0), **P2** (clear value, not blo
 **Status:** complete, **conditionally exposed**. **Files:** `src/pipelines/prediction_selection.py`, `app/resources.py:82-128`, `app/views.py:202-281`, `app/streamlit_app.py:229-325`.
 **Hosted UI** **no** — `REGISTRY_ROOT` is forced to `None` when hosted · **Local UI** only when `BIOCOPILOT_REGISTRY` is set · **CLI** yes · **Library only** no.
 **Tests:** `tests/test_phase6b_app.py`, `tests/test_phase6a_artifacts.py` (73), `tests/test_prediction_provenance.py`.
-**Limitations:** the registry ships empty; the only genuine prediction is the reference; a synthetic fixture needs a second opt-in flag, is labelled everywhere and can never produce a report. Re-verified on every script run, which is correct and makes a deleted artifact fail closed.
+**Limitations:** the registry ships empty; the only genuine prediction is the reference; a synthetic fixture needs a second opt-in flag and can only be inspected in the app. Re-verified on every script run, which is correct and makes a deleted artifact fail closed.
 **Missing:** no way to register an artifact except by having shell access; no upload path, by design.
 **Priority:** P3 — correct as built; it needs a second genuine prediction before it means anything, and that is blocked (see [scientific-risks.md](scientific-risks.md)).
 
@@ -62,7 +62,7 @@ Priorities are **P1** (needed for a credible v1.0), **P2** (clear value, not blo
 **Status:** complete. **Files:** `app/streamlit_app.py:775-800`, `app/content.py:285` (four suggested questions).
 **Hosted UI** yes · **Local UI** yes · **CLI** yes (positional argument) · **Library only** no.
 **Tests:** `tests/test_app.py`, `tests/test_limits.py` (length cap).
-**Limitations:** a free-text box with a character cap and four suggestions; nothing tells the user which questions this prediction can actually answer, and a question about a different gene or cell line is accepted and answered against the MYC/K562 prediction anyway.
+**Limitations:** a free-text box with a character cap and four suggestions; nothing tells the user which questions this prediction can actually answer, and changing the question alone does not change the selected prediction.
 **Missing:** no validation or warning that the question has drifted off the prediction's subject.
 **Priority:** P2 — this is the most likely way a non-expert visitor misreads the product.
 
@@ -70,25 +70,25 @@ Priorities are **P1** (needed for a credible v1.0), **P2** (clear value, not blo
 **Status:** complete. **Files:** `src/retrieval/europe_pmc.py`, `src/pipelines/evidence.py:249` (`fetch_into_index`), `app/hosting_mode.py:171` (`bounded_search`).
 **Hosted UI** yes (always on) · **Local UI** yes (toggleable unless runtime retrieval) · **CLI** yes · **Library only** no.
 **Tests:** `tests/test_retrieval.py`, `tests/test_hosting_mode.py` (38), `tests/test_local_runtime.py`.
-**Limitations:** four queries, 25 results each, **run sequentially**; titles and abstracts only; no sort parameter, which `docs/phase4/phase5_recommendations.md` links to a measured recency skew (318 of 424 pooled papers from 2026, 6 before 2023); partial failures are recorded as incomplete coverage rather than raised.
-**Missing:** concurrency, an explicit relevance or date sort, any source other than Europe PMC.
-**Priority:** P2 (the recency skew is a measured defect with an untested cause; the experiment is named in Phase 4's recommendations).
+**Limitations.** Four sequential reference queries with up to 25 results each. The acquisition plan depends on the prediction. Only ranking uses the question. A failed or truncated search can leave incomplete coverage.
+**Missing.** Question-driven acquisition and explicit refresh. [Phase 5A](../phase5a/findings.md) withdrew the missing-sort explanation for recency skew. Europe PMC already orders by relevance by default. A date-stratified arm is a separate hypothesis.
+**Priority.** P2 for evaluating acquisition changes with fresh questions.
 
 ### 8. Retrieval and ranking
-**Status:** complete, **measured, and known to underperform a trivial baseline**. **Files:** `src/pipelines/evidence.py:132-378`, `src/retrieval/vector_store.py`.
+**Status.** Implemented and evaluated with provisional proxies. See `src/pipelines/evidence.py:132–378` and `src/retrieval/vector_store.py`.
 **Hosted UI** yes · **Local UI** yes · **CLI** yes · **Library only** no.
 **Tests:** `tests/test_retrieval.py`, `tests/test_phase4_artifacts.py` (46), `tests/test_phase5b_annotation.py`.
-**Limitations:** Phase 4 measured the full strategy **last of three rankers** (P@5 0.343 against 0.514 for plain question similarity and 0.457 for BM25) on both splits; the cause was never isolated, and the Phase 4, 5A and 5B reserved question sets are all spent, so no held-out evaluation of a change is currently possible. Two strategies ship (`released_v0_1_4`, `question_context`).
-**Missing:** a new reserved question set; the ablation named as R1 in Phase 4's recommendations.
-**Priority:** P1 **for the question set**, P2 for the ablation. Everything else in retrieval is blocked behind having a held-out set again.
+**Limitations.** Phase 4's full strategy scored P@5 0.343 versus 0.514 and 0.457 under provisional judgments. [Phase 5A](../phase5a/findings.md) tested expansion and diversity. Removing gene-group ranking texts improved proxy scores, while removing forced diversity left all 22 top-12 lists unchanged. [Phase 5B](../phase5b/findings.md) varied candidate depth and compared five rankers over equal pools. Proxy preferences varied by grader. No replacement was selected.
+**Missing.** Independent human results and fresh reserved questions for new comparisons.
+**Priority.** P1 for evaluation design. Preserve the released default.
 
 ### 9. Publication exploration
 **Status:** minimal. **Files:** `app/views.py:427-462`, `app/view_models.py:251-318`.
 **Hosted UI** yes · **Local UI** yes · **CLI** no · **Library only** no.
 **Tests:** `tests/test_app.py`.
-**Limitations:** a static list of twelve cards with score, links, "cited"/"not cited" and verified excerpts (screenshot 7). No sorting, no filtering, no search, no grouping, no expansion of the ranked pool beyond *k*. The running application shows the documented failure directly: **[E1], the highest-ranked paper — a K562 CRISPRi single-cell screen — is marked "not cited"**.
-**Missing:** sort and filter; "why was this retrieved" beyond the `Found by:` line; the ability to see papers ranked 13 and below, which exist in the index and are discarded from the view.
-**Priority:** **P1** — this is the cheapest large improvement available, and the "not cited" case is precisely what a researcher most needs to inspect.
+**Limitations.** The historical example displays twelve evidence cards with links, scores and citation status. The first paper is uncited. A reader can inspect its links, but a high ranking alone does not show that it supports any claim.
+**Missing.** E4A adds search, sorting and filters within the selected list. E4B requires a new record of the wider pool. The returned report contains no complete ordering below the cutoff (`src/pipelines/evidence.py:328–378`).
+**Priority.** P1 for E4A. Defer E4B until its retention requirements are resolved.
 
 ### 10. Citation verification
 **Status:** complete. **Files:** `src/pipelines/validation.py` (`_Validator`, `validate_report`).
@@ -123,12 +123,12 @@ Priorities are **P1** (needed for a credible v1.0), **P2** (clear value, not blo
 **Priority:** P2 — the most directly useful output for a wet-lab reader is the hardest thing to take away.
 
 ### 14. Report provenance
-**Status:** complete, and the strongest engineering in the repository. **Files:** `app/views.py:680-758`, `src/pipelines/schemas.py:100-260`, `src/pipelines/perturbation.py:233`.
+**Status.** Implemented with gaps in embedding provenance. **Files:** `app/views.py:680-758`, `src/pipelines/schemas.py:100-260`, `src/pipelines/perturbation.py:233`.
 **Hosted UI** yes · **Local UI** yes · **CLI** yes (written into both exports) · **Library only** no.
 **Tests:** `tests/test_prediction_provenance.py` (20), `tests/test_research_pipeline.py`.
-**Limitations:** one real gap — **the embedding device is never recorded.** `SentenceTransformerEmbedder` accepts `device` and the application never passes it, so sentence-transformers chooses, and no report records whether ranking ran on CPU, MPS or CUDA. Everything else is recorded: files, checksums, commit, modified flag, model and prompt versions, prompt hash, settings, attempts, latency, tokens, every query with its result count, coverage and the validation log (screenshots 10 and 11).
+**Limitations.** The application leaves device selection to the embedding library. Reports identify the index model but do not establish the actual embedding device or model revision. Historical reports cannot supply missing values retroactively.
 **Missing:** the device field, and an embedding-model revision.
-**Priority:** **P1** — one small field, and it is the only provenance hole in an otherwise complete record.
+**Priority.** P1 for recording known values and marking unknowns explicitly.
 
 ### 15. Report downloads and exports
 **Status:** complete. **Files:** `app/views.py:322-336` (`export_json`, `export_markdown`), `src/pipelines/render.py`.
@@ -141,25 +141,25 @@ Priorities are **P1** (needed for a credible v1.0), **P2** (clear value, not blo
 ### 16. Prediction comparison
 **Status:** complete, **library and CLI only, by instruction**. **Files:** `src/pipelines/prediction_comparison.py` (1,307 lines), `scripts/compare_predictions.py`, `scripts/phase6c_examples.py`.
 **Hosted UI** **no** · **Local UI** **no** · **CLI** yes · **Library only** partly.
-**Tests:** `tests/test_phase6c_comparison.py` (77) plus eleven committed examples reproduced byte for byte by `scripts/phase6c_examples.py --check`.
-**Limitations:** every metric is descriptive; biological directional agreement is never reported; no magnitude comparison is possible for any pair; no null distribution exists; all eight committed examples compare synthetic fixtures.
+**Tests.** `tests/test_phase6c_comparison.py` and eleven committed examples checked by `scripts/phase6c_examples.py --check`.
+**Limitations.** The examples use synthetic fixtures. Signed-token comparison is descriptive. Biological directional agreement and quantitative magnitude comparison remain unavailable.
 **Missing:** a user surface — but see the priority.
 **Priority:** **P3 until a second genuine prediction exists.** Exposing a comparison whose only inputs are the reference prediction and labelled fixtures would invite exactly the misreading the Phase 6C limitations guard against.
 
 ### 17. Session management
-**Status:** minimal, and the root of the next three entries. **Files:** `app/streamlit_app.py:54-80` (eleven `st.session_state` keys).
+**Status.** Per-session request reuse and display state. See `app/streamlit_app.py:58–80,290–295,829–838`.
 **Hosted UI** yes · **Local UI** yes · **CLI** not applicable · **Library only** no.
 **Tests:** `tests/test_app.py`, `tests/test_personal_key.py` (30), `tests/test_limits.py`.
-**Limitations:** a session is a browser tab. There are no accounts and no identity; the personal key is held in memory for the session and deliberately never stored; reload loses everything.
+**Limitations.** A fresh browser session loses the report dictionary and personal key. Saved files, index state and the process cache have [different lifetimes](architecture-audit.md#state-lifetimes).
 **Missing:** any notion of a user, a workspace or a resumable session.
 **Priority:** P1 as the dependency of feature 18.
 
 ### 18. Report history and persistence
-**Status:** **missing in the application**. **Files:** `app/streamlit_app.py:55-57` (`state.reports`, `state.current`), the hosted cache in `app/limits.py:417` (`ReportCache`).
+**Status.** Session retention and manual exports work. Durable investigation history is missing. See `app/streamlit_app.py:58–80,186–221,626–648` and `app/limits.py:417–490`.
 **Hosted UI** within one session only · **Local UI** within one session only · **CLI** yes — `scripts/research_report.py` writes to `data/reports/` · **Library only** no.
 **Tests:** `tests/test_limits.py` (cache TTL, LRU, identity), `tests/test_app.py`.
-**Limitations:** reports are a dictionary keyed by question + settings + prediction digest, discarded on reload, with a "Clear generated reports" button. The hosted cache is an in-memory LRU with a 24 h TTL covering the suggested questions only, and it resets on every restart — and the test deployment restarted twice in about ten hours.
-**Missing:** saving a report, reopening it, listing past reports, naming an investigation. **The command line can keep a report and the application cannot**, which is the inversion a researcher will notice first.
+**Limitations:** reports are a dictionary keyed by question + settings + prediction digest, discarded on reload, with a "Clear generated reports" button. The hosted cache is an in-memory LRU with a default 24 h TTL for eligible shared-key suggestions, and it resets on every restart — and the test deployment restarted twice in about ten hours.
+**Missing.** A named local investigation that the user can save, list, reopen and delete in the application.
 **Priority:** **P1 — the single highest-value missing feature.**
 
 ### 19. Error handling
@@ -203,20 +203,20 @@ Priorities are **P1** (needed for a credible v1.0), **P2** (clear value, not blo
 **Priority:** P2, and only if a public instance is wanted again.
 
 ### 24. Conversational and follow-up questions
-**Status:** **absent.** No file implements it; `state.reports` is a flat dictionary with no ordering, no parent link and no conversation.
+**Status.** No conversation model. The request dictionary has no parent links or explicit turn history.
 **Hosted UI** no · **Local UI** no · **CLI** no · **Library only** no.
-**Tests:** none, because there is nothing to test.
-**Limitations:** a second question re-runs the entire pipeline — four Europe PMC queries, ~98 embeddings, one Gemini request — and the new report knows nothing of the first. Evidence is reused only in index retrieval, and then only as a side effect of a shared index.
-**Missing:** everything. [conversational-research-design.md](conversational-research-design.md) is this entry's design.
+**Tests.** Existing session tests do not establish contextual follow-up.
+**Limitations.** A matching request can be reused. A fresh runtime request normally searches again. Local index mode can reuse saved papers. Neither path supplies the previous report as context.
+**Missing.** Ordered investigations, scoped evidence reuse, question-aware acquisition and contextual interpretation. See [follow-up design](conversational-research-design.md).
 **Priority:** **P1 — the priority area.**
 
 ### 25. Interpretation-quality and retrieval evaluation harnesses
-**Status:** complete as research tooling. **Files:** `scripts/phase4_*.py`, `scripts/phase5a_*.py`, `scripts/phase5b_*.py`, `scripts/phase5c_*.py`, `benchmarks/phase4`–`phase5c`.
+**Status.** Offline evaluation tools exist. The live comparison remains a design. See `scripts/phase4_*.py`, `scripts/phase5*_*.py` and `benchmarks/phase5c/live_protocol.md`.
 **Hosted UI** no · **Local UI** no · **CLI** yes · **Library only** partly.
 **Tests:** `tests/test_phase4_artifacts.py` (46), `tests/test_phase4_campaign.py`, `tests/test_phase4_live_pilot.py`, `tests/test_phase4_pilot_integration.py`, `tests/test_phase5b_annotation.py`, `tests/test_phase5c_interpretation.py`.
-**Limitations:** the pilots are prepared and **no human has annotated**; all reserved question sets are spent.
-**Missing:** the annotations themselves.
-**Priority:** P1 (see the roadmap: this is cheap, unblocks three other items and is the only route to a quality number).
+**Limitations.** Reserved sets are spent. The 144-pair feasibility pilot cannot compare strategies. Phase 5C has no executable live comparison.
+**Missing.** Qualified annotation, comparative coverage, new questions, authorized budget and shared-evidence runner as applicable.
+**Priority.** Separate E5A, E5B and E5C in the [roadmap](development-roadmap.md).
 
 ### 26. Diagnostics and resource metrics
 **Status:** complete. **Files:** `app/diagnostics.py`, `scripts/measure_hosting.py`.
@@ -230,11 +230,8 @@ Priorities are **P1** (needed for a credible v1.0), **P2** (clear value, not blo
 
 ## Summary
 
-| | Count |
-|---|---|
-| Complete and reachable in the hosted or local UI | 17 |
-| Complete but **not** reachable in any UI (CLI or library only) | 3 — prediction comparison, the evaluation harnesses, CLI report persistence |
-| Complete but **conditionally** reachable | 2 — prediction selection, diagnostics |
-| Minimal | 2 — publication exploration, session management |
-| Absent | 2 — conversational follow-up, report history and persistence |
-| P1 items | 7 — report persistence, conversational follow-up, publication exploration, human interpretation evaluation, human retrieval annotation, a new reserved question set, the embedding-device provenance field |
+The inventory covers 26 areas, several with different capabilities in the UI,
+CLI and library. The app retains session results and provides exports. In-app
+reopening, contextual follow-up and wider candidate exploration remain missing.
+Comparison is available outside the UI. See the [roadmap](development-roadmap.md)
+for engineering priorities and separate evaluation requirements.
