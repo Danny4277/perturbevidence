@@ -36,8 +36,11 @@
   be attributed to anything. A one-factor design is Phase 6D work.
 * **No null distribution exists.** No overlap value in this phase may be called high or low;
   there is nothing to compare it against, and no p-value is computed for anything.
-* **The comparison examples are synthetic.** All eight compare labelled fixtures with invented
+* **The comparison examples are synthetic.** All eleven compare labelled fixtures with invented
   numbers. They demonstrate the engine, not biology.
+  *(Corrected 2026-12-23: this said "eight". There are eleven, as
+  [examples/README.md](examples/README.md) states and as `scripts/phase6c_examples.py --check`
+  verifies. The count was wrong; nothing about the examples changed.)*
 
 ## Operational
 

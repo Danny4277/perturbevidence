@@ -55,9 +55,12 @@ revision and decoder checksums. It writes
    and 12 genes, 1.4–1.7 SD below those means. A mean and a standard deviation do not give
    the full training range, or how often lists this short occurred in training; they show
    only that these lists are far shorter than the average.
-2. **The flag pairing matches the notebook.** In training, `is_up` was 1 for 62.05% of
-   rows. That equals the share of the first length feature,
-   1,022 / (1,022 + 625) = 62.06%. The flag and the two length features are paired as the
+2. **The flag pairing matches the notebook.** In training, `is_up` averaged 0.6205 — a 62.05%
+   up share under a 1/0 reading. The share implied by the two length features,
+   1,022 / (1,022 + 625) = 62.06%, is **close but not equal**
+   *(corrected 2026-12-24: this read "that equals", and the two figures agree to three decimal
+   places rather than being identical; the near-agreement is a consistency check between two
+   stored statistics, not an identity)*. The flag and the two length features are paired as the
    notebook builds them.
 3. **Changing both list-length features restores agreement in the tested
    configurations.** The counterfactual keeps each run's own 25 genes, within-direction
@@ -91,7 +94,9 @@ revision and decoder checksums. It writes
 
 **Most likely explanation (the v0.1.3 hypothesis; see the 2026-12-15 results below):**
 
-- The 0/25 disagreement is most likely a consequence of decoding a truncated 25-gene list,
+- The **0/25 sign agreement** — that is, **25 disagreements out of 25**
+  *(wording corrected 2026-12-23: this read "the 0/25 disagreement", which inverts the sense;
+  `sign_agreement_notebook_encoding` is 0)* — is most likely a consequence of decoding a truncated 25-gene list,
   far shorter than the average list lengths in the decoder's stored training-feature
   statistics. Those statistics cannot show how often lists this short occurred in
   training.
@@ -209,3 +214,40 @@ biologically right.
   explanation for the top of the list (25/25) and shows signs collapsing in the bottom
   quarter. The v0.1.3 wording ("unconfirmed"; "no full-length prediction has been
   decoded") remains in the v0.1.3 release notes as a historical record.
+- **2026-12-23 (Phase 6D.2C).** Clarifications from a member of the CellGemma team, received
+  by direct correspondence and summarized with permission, bear on this page. They do not
+  imply collaboration, affiliation, endorsement or approval of this project. Reconciled
+  against the primary sources in [phase6d2c/](phase6d2c/README.md):
+  - **The truncation explanation is supported.** The decoder is intended for completed
+    generations and was trained on full-length outputs, typically hundreds to more than 1,000
+    genes per direction — an order of magnitude matching the decoder's own stored BatchNorm
+    running means of 1,022 and 625 — so a 25-entry list sits well below the list-length features
+    it was fitted on. The preprint independently describes the reconstruction head as emitting
+    an **unconstrained** raw residual shift, so nothing in the architecture prevents a decoded
+    sign from contradicting its token. The hypothesis recorded on 2026-12-14 and 2026-12-15 was
+    right.
+  - **The withdrawal of the "direction-encoding issue" is confirmed.** The released decoders
+    were trained with binary 1/0 directional features and zero-based ranks, matching the model
+    card implementation — which is the encoding this project has always used. The preprint and
+    the technical report both describe ±1 and one-based ranks; that published description
+    conflicts with the released code, and the weights follow the code.
+  - **The deep-rank collapse is still unexplained.** 273/512 overall and 0/64 in each direction
+    list's bottom quarter come from a *completed* generation, whose list lengths are exactly what
+    the decoder was fitted on, so truncation cannot account for them. Next step 2 below is
+    answered for truncated lists and **unanswered** for the lower half of a full-length list.
+  - **Released practice is sampling at temperature 0.7**, recommended and defaulted to in the
+    released example and reported by the preprint for evaluation. The runs analysed on this page
+    are greedy, **except** the sampled run in the comparison table above, which used
+    `do_sample=true` and `temperature: 0.7` under a 50-token budget.
+    *(Corrected 2026-12-23: the first version of this note said "Every run on this page is
+    greedy", which contradicts this page's own Sampled-run column.)*
+  - **The list-length sensitivity was measured here, not supplied by the clarification.**
+    `scripts/investigate_decoder.py` experiment 4, committed since v0.1.3, holds the 25 genes,
+    their ranks and their baselines fixed and varies only `n_up` and `n_down`: agreement moves
+    0/25 → 1/25 → 9/25 → 25/25 as the pair rises from (16, 9) to (124, 76). The clarification
+    explains *why* those values are unfavourable; the sensitivity itself was already on record.
+  - **Natural termination does not place a generation's list lengths inside a validated training
+    distribution.** The full-length run's (256, 256) sits at z ≈ −1.29 and −0.85 against the
+    decoder's stored BatchNorm running means (1,022 up, 625 down), and those means bound a centre,
+    not a support. No validated range is published.
+  - No decoded value, prediction or committed artifact was changed.
