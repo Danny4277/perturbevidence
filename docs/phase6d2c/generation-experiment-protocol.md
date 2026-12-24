@@ -52,7 +52,7 @@ the design; executing it is a different decision.
 >     artifacts — and the prompt-**input** checks are distinguished from enforcement of an
 >     expected prompt hash. **Nothing is implemented, and no Python file is changed.**
 >
-> ## Dated pre-execution consistency clarification, 2026-12-25
+> ## Dated pre-execution consistency clarification, 2026-12-24
 >
 > Three contained corrections, again **before any execution**, confined to this document. They
 > change no result, no endpoint and no design parameter:
@@ -179,7 +179,7 @@ Operational rules:
 | **Do unmappable entries keep their rank and the length features?** | **Yes — specified 2026-12-24.** An unmappable entry is dropped only from P3's *arithmetic*, never from the *sequence*. It **keeps its position in the generation order**, so the entries after it keep the within-direction ranks they were generated with, and it **still counts toward `n_up` and `n_down`**, which are properties of what the model emitted. Only the decoded-residual comparison is skipped. **This differs from the existing parser**, whose `valid_signed_genes` set is built from mappable symbols alone, so a rank recomputed from that set would shift every later entry and change the length features the decoder is fed. P3 therefore ranks from the raw generation order, not from the parser's filtered list, and the protocol requires both numbers to be recorded so the difference is visible |
 | **Malformed generations** | Entries from malformed tokens are excluded and counted; the generation is still analysed for its well-formed entries, and the exclusion count is reported |
 | **Insufficient list length** | If a direction list has fewer than eight entries, quartiles are not computed for it — a quartile of fewer than two entries is not interpretable — and the direction is reported as **not evaluable at quartile resolution**, with its per-entry results given instead |
-| **Undefined quartiles after exclusions** | **Added 2026-12-24.** Exclusions (unmappable symbols, malformed entries) are applied *after* quartile assignment, so a quartile can end with an empty denominator. A quartile with **zero remaining entries** yields an **undefined** proportion, reported as undefined with its exclusion count — **never 0, never 1, never imputed, and never pooled with a neighbouring quartile**. A quartile with one or two remaining entries is reported with its denominator and **flagged as low-denominator** rather than silently summarized |
+| **Undefined quartiles after exclusions** | **Added 2026-12-24.** **Malformed entries and dangling signs are excluded before directional ranks and quartiles are constructed. Unmappable but otherwise well-formed signed entries retain their original ranks and list-length contributions and are excluded from scoring after quartile assignment.** That later exclusion is what can leave a quartile with an empty denominator. A quartile with **zero remaining entries** yields an **undefined** proportion, reported as undefined with its exclusion count — **never 0, never 1, never imputed, and never pooled with a neighbouring quartile**. A quartile with one or two remaining entries is reported with its denominator and **flagged as low-denominator** rather than silently summarized |
 | **Eligibility of failed and malformed attempts** | **Added 2026-12-24.** A **failed attempt** yields no P3 value and is excluded with its reason named in the manifest. A **completed attempt containing malformed tokens remains eligible**: malformed entries are excluded individually and counted, and the generation is analysed on its surviving entries, subject to the insufficient-length and undefined-quartile rules above |
 | **Per-generation aggregation** | P3 is computed **within each generation separately**. Across generations, the summary is the **median and range of the per-generation quartile proportions**, with `n` generations stated |
 | **Termination-stratified summaries** | **Added 2026-12-24.** Because list length drives the quartile boundaries, and a budget-exhausted generation is truncated by construction, P3 is summarized **separately for naturally terminated and for budget-exhausted generations**, each with its own `n`. **The primary population is the naturally terminated generations.** Budget-exhausted generations are reported as a **secondary, clearly labelled** stratum and are **never pooled** into the primary summary. A `stopped_early_without_eos` generation is reported in its own third stratum. If the primary stratum is empty, P3's primary summary is **undefined** and reported as such |
@@ -187,7 +187,7 @@ Operational rules:
 
 #### P3's sequence-processing order, fixed
 
-**Added 2026-12-25.** The rules above specify each case but left their **order** implicit, and
+**Added 2026-12-24.** The rules above specify each case but left their **order** implicit, and
 order changes the answer: whether a dangling sign is removed before or after ranks are assigned
 determines every later entry's rank, and whether an unmappable symbol is removed before or after
 the directional lists are built determines `n_up` and `n_down`. The order is therefore fixed
@@ -350,7 +350,7 @@ output file. This matches the schema the existing `benchmarks/phase3/*/run.json`
   `eos` at a budget of 8,192) is why this is non-negotiable: **a generation budget is not
   proof of the termination reason.**
 * **Raw token sequences — persistence before parsing is a *requirement of the future harness*,
-  not an existing property.** *Corrected 2026-12-25.* An earlier version of this bullet said the
+  not an existing property.** *Corrected 2026-12-24.* An earlier version of this bullet said the
   full `token_ids` array is written "before any parsing, as the existing runs do". **The existing
   script does the opposite**: `scripts/phase3_generate.py:311` parses the decoded text, and only
   then does `:316` write `token_ids.json`. A parser exception therefore discards the completed
@@ -469,13 +469,13 @@ is modified.**
 | 7 | **No tokenizer revision recorded** separately from the model revision | `record` fields | Record the tokenizer revision alongside the model's |
 | 8 | **The expected prompt hash is not enforced.** *Added 2026-12-24.* The script verifies prompt **inputs** and then records the assembled prompt's sha256; it never compares that sha256 with an expected value | `scripts/phase3_generate.py:275-280` records `prompt.sha256` and `input_checks_vs_committed_reference`; the abort at `scripts/phase3_lib.py:122-124` is on the input checks, not the hash | Accept an expected prompt sha256 and **abort on mismatch**, keeping the existing input checks as a separate, earlier gate. The two are different guarantees and should be reported as two fields |
 | 9 | **The complete raw sequence is persisted only after parsing.** *Added 2026-12-24.* `parse_signed_genes(result["text"], …)` runs at `scripts/phase3_generate.py:311`, **before** `token_ids.json` is written at `:316`. A parser exception therefore loses the completed generation: the only surviving artifact is the last periodic `partial_token_ids.json`, which by construction holds a prefix at a 64-token checkpoint boundary (`CHECKPOINT_EVERY = 64`, `:45`), and which the success path deletes at `:325` | `scripts/phase3_generate.py:309-325` read directly this phase | **Persist first, parse second.** Write the raw token ids and the decoded text, checksum them, and only then parse — with parsing failures recorded in the run file rather than able to discard the generation |
-| 10 | **No refusal on an existing output directory.** *Added 2026-12-24.* `out_dir.mkdir(parents=True, exist_ok=True)` (`scripts/phase3_generate.py:260`) proceeds into a populated directory, and each artifact is written with `write_text`, so a re-run under the same `--name` **overwrites the previous run's files in place** | read directly this phase | **Refuse on collision, with no override.** *Revised 2026-12-25 — the `--overwrite` option an earlier version proposed is **removed**, not merely discouraged.* See the attempt-directory requirements below |
+| 10 | **No refusal on an existing output directory.** *Added 2026-12-24.* `out_dir.mkdir(parents=True, exist_ok=True)` (`scripts/phase3_generate.py:260`) proceeds into a populated directory, and each artifact is written with `write_text`, so a re-run under the same `--name` **overwrites the previous run's files in place** | read directly this phase | **Refuse on collision, with no override.** *Revised 2026-12-24 — the `--overwrite` option an earlier version proposed is **removed**, not merely discouraged.* See the attempt-directory requirements below |
 | 11 | **No unique run identifier.** *Added 2026-12-24.* A run is identified only by the `--name` the operator types; nothing distinguishes two attempts with the same name, and nothing ties a directory to a specific attempt | `record` has `name` and `created`, neither unique | Generate a unique **attempt identifier** per attempt, record it in the run file, and make it part of the output path, so twelve runs plus any failed attempts cannot collide |
 | 12 | **Raw artifacts are not immutable.** *Added 2026-12-24.* Nothing marks `token_ids.json`, `generated_text.txt` or `prompt.txt` read-only after writing, and gap 10 means a later run can replace them | read directly this phase | Write raw artifacts once, set them read-only, and record their checksums in the multi-run manifest of gap 5 so later tampering or overwriting is detectable |
 
 #### Attempt directories: the requirements, with no overwrite path
 
-**Revised 2026-12-25.** The earlier draft of gap 10 proposed refusing an existing output
+**Revised 2026-12-24.** The earlier draft of gap 10 proposed refusing an existing output
 directory "unless an explicit `--overwrite` is passed and recorded". **That exception is
 removed.** An experiment whose purpose is to characterize generation behaviour — including its
 failures — cannot have a supported path that destroys evidence, and a flag that is recorded in
