@@ -22,6 +22,35 @@ the design; executing it is a different decision.
 >    independent observations. See *Uncertainty*.
 > 5. **An implementation-gap audit** of the existing generation script is added. The gaps are
 >    documented, not implemented.
+>
+> ## Dated pre-execution amendment, 2026-12-24
+>
+> A second review closed the remaining edge cases, again **before any execution**. The design,
+> seeds, conditions and the prohibition on reference selection are **unchanged**:
+>
+> 6. **Undefined outcomes are named rather than imputed.** P1 with zero completed attempts, a
+>    P2 direction with no entries, and a P3 quartile emptied by exclusions are each **undefined**
+>    and reported as undefined — never 0, never 1, never pooled with a neighbour.
+> 7. **P2's depth is the pair's, not the run's.** The denominator is `k = min(8, len_a, len_b)`
+>    and the compared prefixes are each run's first `k` entries. Only `k = 8` pairs enter the
+>    primary summary.
+> 8. **Leave-one-seed-out has a stated failure mode.** A replicate that drops below six
+>    qualifying runs is reported as not evaluable, and a sensitivity analysis with fewer than six
+>    evaluable replicates is withheld rather than given partially.
+> 9. **P3 is stratified by termination**, with the **naturally terminated** generations as the
+>    primary population and budget-exhausted generations reported separately, never pooled.
+> 10. **Unmappable gene symbols keep their sequence rank and still count toward the length
+>     features.** They are dropped from P3's arithmetic only, which differs from the existing
+>     parser's filtered list; both counts are recorded.
+> 11. **The quartile formula is retained and its description corrected.** The four blocks are
+>     contiguous but neither equal nor monotone in size; worked sizes for `n = 8, 9, 10, 11` are
+>     given with the rule.
+> 12. **Greedy controls and sampled generations are reported separately**, and never pooled into
+>     one summary.
+> 13. **Four harness requirements are added to the gap audit** — persistence before parsing,
+>     refusal on an existing output directory, unique run identifiers, and immutable raw
+>     artifacts — and the prompt-**input** checks are distinguished from enforcement of an
+>     expected prompt hash. **Nothing is implemented, and no Python file is changed.**
 
 ## Purpose and what it is not
 
@@ -71,6 +100,7 @@ Operational rules, all fixed in advance:
 | **Dangling sign** | A trailing sign token with no gene before the stop token. **Counted and reported, never silently dropped.** It is excluded from the signed-entry count and does not affect the termination classification. (The released parser drops it; this protocol records it) |
 | **Failed attempt** | A run that crashed, ran out of memory, was interrupted, or wrote no token-id file. **Recorded in the run manifest with its reason, and excluded from the P1 denominator** |
 | **Denominator** | **Completed attempts only** — attempts that ran to a termination of any kind. Reported per condition, as `natural / completed`, with `failed` and `total attempted` stated beside it so the exclusion is auditable |
+| **Zero completed attempts** | **P1 is undefined**, and is reported as undefined with the attempted and failed counts. It is **not** reported as 0, and no summary is computed for that condition. Added 2026-12-24 |
 
 P1 is reported separately for condition G (one run) and condition S (ten runs). **A single
 greedy run yields a proportion of 0 or 1 and no uncertainty; it is reported as the observation
@@ -88,12 +118,15 @@ Operational rules:
 |---|---|
 | **The top eight** | The first eight entries of a direction list **in generation order** — equivalently, zero-based within-direction ranks 0–7. Direction is the entry's sign |
 | **Repeated symbols** | The set is over **distinct gene symbols**. If a gene occurs twice within a direction's first eight entries, its **first occurrence** defines membership and the set has fewer than eight members. **The denominator stays eight**, and the deficit is recorded, so repetition lowers measured overlap rather than being hidden |
-| **Short direction lists** | If a run's direction list has fewer than eight entries, overlap for that direction is computed over `min(8, len)` and **reported separately**, never pooled with full-length comparisons. The actual length is recorded |
+| **Short direction lists — the pair denominator** | **Clarified 2026-12-24.** Overlap is a property of a *pair*, so the depth is the pair's: for runs `a` and `b` in direction `d`, let `k = min(8, len_a(d), len_b(d))`. The compared prefixes are the **first `k` entries of each run's own direction list in generation order** — ranks 0 … k−1 — and the denominator is **`k`, not 8**. `k` is recorded with every such value, and any pair with `k < 8` is **reported separately**, never pooled with full-depth pairs |
+| **Which pairs qualify for the primary summary** | **Added 2026-12-24.** The primary P2 summary is computed **only over pairs where both runs have at least eight entries in that direction** (`k = 8`). Pairs with `k < 8`, and pairs with an undefined value, are excluded from it and reported in their own table with their `k`. The primary summary always states how many of the 45 pairs it covers |
 | **Missing direction list** | A run with no entries in a direction yields an **undefined** value for that direction, not zero |
 | **Undefined outcomes** | Undefined values are **counted and reported as undefined**, never imputed, never replaced by zero, and never dropped without a count |
 | **Aggregation across seed pairs** | All 45 unordered pairs of the ten sampled runs are computed. The summary is the **median and the full range**, per direction, with the number of defined pairs stated. A mean is reported only beside the median, never alone |
 | **Minimum qualifying runs** | **At least six** of the ten sampled runs must be completed attempts with at least eight entries in both directions, or P2 is reported as **not evaluable** rather than computed on a reduced set. The qualifying count is always stated |
+| **Eligibility of failed and malformed attempts** | **Added 2026-12-24.** A **failed attempt** contributes no direction list and is in **no** pair; it is excluded from the 45 and from the qualifying count, and named in the manifest. A **completed attempt containing malformed tokens is still eligible**: malformed tokens are excluded entry-by-entry and counted, and the run qualifies if its surviving well-formed entries meet the eight-entry requirement in both directions. Malformation never disqualifies a whole run, and the surviving-entry counts are reported beside every value the run enters |
 | **Seed-level uncertainty** | Reported by **leave-one-seed-out sensitivity**: the summary is recomputed ten times, each omitting one seed, and the spread of those ten values is reported. This respects the pair structure; a confidence interval over pairs does not |
+| **Leave-one-seed-out below the minimum** | **Added 2026-12-24.** Each leave-one-out replicate is recomputed over the pairs among the nine retained runs. If a replicate leaves **fewer than six qualifying runs**, that replicate is reported as **not evaluable** and is **not** replaced, imputed or dropped silently; the sensitivity result then states how many of the ten replicates were evaluable. If **fewer than six replicates** are evaluable, the sensitivity analysis as a whole is reported as not evaluable, and the primary summary is reported **without** a sensitivity range rather than with a partial one |
 
 **The 45 pairwise comparisons are not independent.** Each run appears in nine of them, so the
 45 values share runs and are correlated by construction. **No interval may be constructed that
@@ -110,16 +143,42 @@ Operational rules:
 
 | Question | Rule |
 |---|---|
-| **Quartile boundaries** | Computed **per direction**, from that direction's own list length `n`. Entry at zero-based rank `r` falls in quartile `min(3, floor(4r / n))`. Boundaries are therefore direction-specific and the last quartile absorbs any remainder, so every entry falls in exactly one. For `n = 256` this gives 64 entries per quartile; for an `n` not divisible by four the quartiles differ in size, and **each quartile's own denominator is reported** |
+| **Quartile boundaries** | Computed **per direction**, from that direction's own list length `n`. Entry at zero-based rank `r` falls in quartile `min(3, floor(4r / n))`. Boundaries are therefore direction-specific, every entry falls in exactly one, and **each quartile's own denominator is reported**. **Description corrected 2026-12-24** — see the worked sizes below. The formula is retained unchanged |
 | **Rounding** | `floor`, as above. No other rounding is applied, and quartile sizes are reported rather than assumed equal |
 | **Repeated symbols** | **Every occurrence is decoded as its own row, at its own within-direction rank**, as the released example does — so a repeated gene contributes to two quartiles if its occurrences fall in two. Occurrences are not merged. The count of repeated occurrences per quartile is reported |
 | **Zero residuals** | A residual that is exactly zero **does not agree** with any token sign. Counted as disagreement and **also counted separately**, so a quartile dominated by zeros is visible. (This is the rule `scripts/investigate_decoder.py` already applies: "A residual that is zero or not finite never counts as agreeing with a token") |
 | **Non-finite residuals** | Likewise never agree, and are counted separately |
 | **Missing decoder mapping** | A generated gene symbol absent from the decoder's 18,238-symbol gene order **cannot be decoded**. Such entries are **excluded from the numerator and the denominator**, listed by symbol, and their count reported per quartile. They are not counted as disagreement |
+| **Do unmappable entries keep their rank and the length features?** | **Yes — specified 2026-12-24.** An unmappable entry is dropped only from P3's *arithmetic*, never from the *sequence*. It **keeps its position in the generation order**, so the entries after it keep the within-direction ranks they were generated with, and it **still counts toward `n_up` and `n_down`**, which are properties of what the model emitted. Only the decoded-residual comparison is skipped. **This differs from the existing parser**, whose `valid_signed_genes` set is built from mappable symbols alone, so a rank recomputed from that set would shift every later entry and change the length features the decoder is fed. P3 therefore ranks from the raw generation order, not from the parser's filtered list, and the protocol requires both numbers to be recorded so the difference is visible |
 | **Malformed generations** | Entries from malformed tokens are excluded and counted; the generation is still analysed for its well-formed entries, and the exclusion count is reported |
 | **Insufficient list length** | If a direction list has fewer than eight entries, quartiles are not computed for it — a quartile of fewer than two entries is not interpretable — and the direction is reported as **not evaluable at quartile resolution**, with its per-entry results given instead |
+| **Undefined quartiles after exclusions** | **Added 2026-12-24.** Exclusions (unmappable symbols, malformed entries) are applied *after* quartile assignment, so a quartile can end with an empty denominator. A quartile with **zero remaining entries** yields an **undefined** proportion, reported as undefined with its exclusion count — **never 0, never 1, never imputed, and never pooled with a neighbouring quartile**. A quartile with one or two remaining entries is reported with its denominator and **flagged as low-denominator** rather than silently summarized |
+| **Eligibility of failed and malformed attempts** | **Added 2026-12-24.** A **failed attempt** yields no P3 value and is excluded with its reason named in the manifest. A **completed attempt containing malformed tokens remains eligible**: malformed entries are excluded individually and counted, and the generation is analysed on its surviving entries, subject to the insufficient-length and undefined-quartile rules above |
 | **Per-generation aggregation** | P3 is computed **within each generation separately**. Across generations, the summary is the **median and range of the per-generation quartile proportions**, with `n` generations stated |
+| **Termination-stratified summaries** | **Added 2026-12-24.** Because list length drives the quartile boundaries, and a budget-exhausted generation is truncated by construction, P3 is summarized **separately for naturally terminated and for budget-exhausted generations**, each with its own `n`. **The primary population is the naturally terminated generations.** Budget-exhausted generations are reported as a **secondary, clearly labelled** stratum and are **never pooled** into the primary summary. A `stopped_early_without_eos` generation is reported in its own third stratum. If the primary stratum is empty, P3's primary summary is **undefined** and reported as such |
 | **Uncertainty** | Over **generations**, never over entries. See *Uncertainty* below |
+
+#### The quartile formula, described correctly
+
+**Correction, 2026-12-24.** The formula `min(3, floor(4r / n))` is **retained**, but an earlier
+description of it as dividing a direction list into quarters was wrong in two ways: the four
+blocks are **not equal in size** unless `n` is divisible by four, and their sizes are **not
+monotone** in the quartile index. The blocks are contiguous and every rank falls in exactly one,
+which is all the formula guarantees. Worked out exactly, for the small `n` where this matters
+most:
+
+| `n` | Quartile of each rank `r = 0 … n−1` | Sizes Q1, Q2, Q3, Q4 |
+|---|---|---|
+| **8** | 0 0 1 1 2 2 3 3 | **2, 2, 2, 2** |
+| **9** | 0 0 0 1 1 2 2 3 3 | **3, 2, 2, 2** |
+| **10** | 0 0 0 1 1 2 2 2 3 3 | **3, 2, 3, 2** |
+| **11** | 0 0 0 1 1 1 2 2 2 3 3 | **3, 3, 3, 2** |
+
+`n = 10` is the instructive case: Q3 is larger than Q2. A reader comparing Q2 with Q3 at that
+length is comparing a denominator of 2 with a denominator of 3, which is why **every quartile is
+reported with its own denominator** and why no quartile proportion is interpreted without it.
+These are arithmetic examples computed from the formula; **no generation, decoder or retrieval
+experiment was run to produce them.**
 
 **Secondary endpoints** — reported, never used to decide anything:
 
@@ -129,6 +188,20 @@ lengths; cross-seed overlap at other depths (25, 50, 128, 256, full); signed-tok
 at several truncation points; runtime, peak memory and cost per run; malformed, incomplete and
 failed counts; the frequency and position of dangling signs.
 
+**Prefix comparisons shorter than the requested depth.** *Added 2026-12-24.* A prefix comparison
+at depth `d` requires a generation with at least `d` entries. If a generation has fewer, the
+comparison at that depth is **reported as not evaluable for that generation**, with the actual
+entry count stated — it is **not** silently computed at the shorter length, and the generation is
+**not** dropped from the other depths it does support. Each depth therefore carries its own `n`
+of contributing generations.
+
+**Greedy controls and sampled generations are reported separately.** *Added 2026-12-24.*
+Conditions G and G′ are a **determinism check**, not samples from a distribution: their result is
+reported as a pair of observations — identical token ids or not, with the difference located if
+not — and never as a rate, a median or a range. Condition S's ten generations are the only
+population over which any distributional summary is reported. **No G, G′ and S value is pooled
+into one summary anywhere in the report**, and no greedy run contributes to P2.
+
 ## Conditions
 
 | Condition | Decoding | Runs | Seeds | Rationale |
@@ -137,9 +210,10 @@ failed counts; the frequency and position of dangling signs.
 | **S** | Sampling, `do_sample=True`, `temperature=0.7` | **10** | **explicit, pre-registered: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9** | The published evaluation setting (PP §M.1.2) and the released default (MC) |
 | **G′** | Greedy, repeated once | 1 | n/a | A within-environment determinism check, as `long_repeat_mps` already is for the existing artifact |
 
-**Why ten sampled runs.** Ten is chosen to characterise cross-seed behaviour at a measured
-cost of well under an hour (see [compute-feasibility.md](compute-feasibility.md)), and is fixed
-in advance. **It is not a power calculation.** This design is exploratory: it is not powered to
+**Why ten sampled runs.** Ten is chosen to characterise cross-seed behaviour at a cost that
+is **length-dependent, not a fixed figure** — the measured-length scenario is about three
+quarters of an hour and the budget-exhausted scenario about five hours
+(see [compute-feasibility.md](compute-feasibility.md)) — and is fixed in advance. **It is not a power calculation.** This design is exploratory: it is not powered to
 detect a difference between decoding settings, no such comparison is an endpoint, and ten
 generations support a description of spread rather than an inference about a population. Ten
 runs give 45 pairs, but **only ten independent observations** — see *Uncertainty*.
@@ -281,8 +355,8 @@ is modified.**
 
 | Requirement | Status in the script |
 |---|---|
-| Pinned revision and prompt verification | **Present** — assets pinned to `CELLGEMMA_REVISION`; the prompt is rebuilt and verified against the committed reference arrays before the model loads |
-| Raw token ids written before parsing | **Present** — `token_ids.json`, plus `partial_token_ids.json` checkpointed during generation, so an interrupted run still leaves a record |
+| Pinned revision and **prompt-input** verification | **Present, and narrower than it looks — corrected 2026-12-24.** Assets are pinned to `CELLGEMMA_REVISION`, and `build_prompt_assets` compares the prompt's **input arrays** against the committed reference, raising `SystemExit` on mismatch when `strict` is set, which is its default and the value `phase3_generate.py` uses (`scripts/phase3_lib.py:97`, `:112-124`). The assembled prompt's own sha256 is **computed and recorded, not checked**: no expected hash is compared, so a change in prompt assembly that left the inputs intact would be recorded rather than refused. See gap 8 |
+| Partial token-id checkpointing | **Present, and not the same as persistence — corrected 2026-12-24.** `partial_token_ids.json` is written every `CHECKPOINT_EVERY` steps, so an interrupted run leaves *a* record. It does **not** guarantee a record of the **complete** sequence: the final write happens only after generation returns. See gap 9 |
 | Termination reason with precedence | **Present** — `end_of_turn` / `eos` / `token_budget` / `stopped_early_without_eos`, with stop tokens taking precedence over the budget and `hit_budget` recorded independently. **This is exactly P1's rule** |
 | Malformed-token recording | **Present** — `parsed.malformed_tokens`, listed individually |
 | Versions, device, dtype, offload, quantization | **Present** in `environment` and `configuration` |
@@ -301,11 +375,20 @@ is modified.**
 | 5 | **No multi-run manifest.** Each run writes its own directory; there is no record of attempts that failed, crashed or were interrupted | `benchmarks/phase3/` layout | A manifest listing every attempt with its outcome, which the analysis reads **instead of** a directory listing, so no failed run can vanish |
 | 6 | **No serving-context-window check.** The script does not verify that prompt + budget fits the released config | — | Read the serving window from the released configuration and abort, or reduce the budget and record it, if `prompt_tokens + max_new_tokens` exceeds it |
 | 7 | **No tokenizer revision recorded** separately from the model revision | `record` fields | Record the tokenizer revision alongside the model's |
+| 8 | **The expected prompt hash is not enforced.** *Added 2026-12-24.* The script verifies prompt **inputs** and then records the assembled prompt's sha256; it never compares that sha256 with an expected value | `scripts/phase3_generate.py:275-280` records `prompt.sha256` and `input_checks_vs_committed_reference`; the abort at `scripts/phase3_lib.py:122-124` is on the input checks, not the hash | Accept an expected prompt sha256 and **abort on mismatch**, keeping the existing input checks as a separate, earlier gate. The two are different guarantees and should be reported as two fields |
+| 9 | **The complete raw sequence is persisted only after parsing.** *Added 2026-12-24.* `parse_signed_genes(result["text"], …)` runs at `scripts/phase3_generate.py:311`, **before** `token_ids.json` is written at `:316`. A parser exception therefore loses the completed generation: the only surviving artifact is the last periodic `partial_token_ids.json`, which by construction holds a prefix at a 64-token checkpoint boundary (`CHECKPOINT_EVERY = 64`, `:45`), and which the success path deletes at `:325` | `scripts/phase3_generate.py:309-325` read directly this phase | **Persist first, parse second.** Write the raw token ids and the decoded text, checksum them, and only then parse — with parsing failures recorded in the run file rather than able to discard the generation |
+| 10 | **No refusal on an existing output directory.** *Added 2026-12-24.* `out_dir.mkdir(parents=True, exist_ok=True)` (`scripts/phase3_generate.py:260`) proceeds into a populated directory, and each artifact is written with `write_text`, so a re-run under the same `--name` **overwrites the previous run's files in place** | read directly this phase | Refuse to start when the output directory exists and is non-empty, unless an explicit `--overwrite` is passed and recorded |
+| 11 | **No unique run identifier.** *Added 2026-12-24.* A run is identified only by the `--name` the operator types; nothing distinguishes two attempts with the same name, and nothing ties a directory to a specific attempt | `record` has `name` and `created`, neither unique | Generate a unique run id per attempt, record it in the run file, and make it part of the output path, so twelve runs plus any failed attempts cannot collide |
+| 12 | **Raw artifacts are not immutable.** *Added 2026-12-24.* Nothing marks `token_ids.json`, `generated_text.txt` or `prompt.txt` read-only after writing, and gap 10 means a later run can replace them | read directly this phase | Write raw artifacts once, set them read-only, and record their checksums in the multi-run manifest of gap 5 so later tampering or overwriting is detectable |
 
 Gaps 1 and 2 are blocking: **the proposed sampled conditions cannot be run, or recorded
-reproducibly, with the script as it stands.** Gaps 3–7 affect the completeness of the record
-rather than the ability to generate. **Closing any of them is implementation work and is not
-authorized by this phase.**
+reproducibly, with the script as it stands.** **Gaps 9–12 are a harness requirement** rather
+than a defect in the completed Phase 3 work — every committed Phase 3 run parsed successfully,
+so none of their records was lost — but a twelve-run batch with failures expected is exactly the
+setting in which persistence-before-parsing, collision-proof identifiers and immutable raw
+artifacts stop being optional. Gaps 3–8 affect the completeness of the record rather than the
+ability to generate. **Closing any of them is implementation work and is not authorized by this
+phase; no Python file is changed by this phase.**
 
 ## What this experiment cannot settle
 

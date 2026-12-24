@@ -118,13 +118,36 @@ accepted:
 | Phase 4 | "arguably strengthened" | **Withdrawn.** No causal re-attribution of the Phase 4 agreement is supported |
 | Selection bias | asserted as a second reason for magnitude caution | **Restated as a possibility** |
 | The protocol | contained a reference-selection policy | **Removed entirely**, by dated pre-execution amendment. Operational definitions added for P1, P2 and P3; the 45 seed pairs are stated to be **dependent** |
-| Compute | "45–50 minutes"; GPUs "10–40×"; a TPU of "no research value" | **Length-dependent scenarios** bounded at ≈ 6 h; **no speedup claimed**; TPU: no contribution to *these endpoints* identified |
+| Compute | "45–50 minutes"; GPUs "10–40×"; a TPU of "no research value" | **Length-dependent scenarios** from an explicit formula — ≈ 25–28 min / 43–48 min / 80–88 min / 4.9–5.5 h — stated as **projections, not bounds**; **no speedup claimed**; TPU: no contribution to *these endpoints* identified |
 
 Two things came out of the corrections that the first draft had missed. The decoder's own
-`is_up` BatchNorm running mean of **0.6205** — committed here since v0.1.3 — is **first-party
-numerical evidence from the released weights for the 1/0 encoding**, which the project had never
-recognised as such. And `scripts/phase3_generate.py` **cannot sample or seed**, so the proposed
+`is_up` BatchNorm running statistics — **mean 0.6205, sd 0.4853**, committed here since v0.1.3 —
+are **numerical corroboration from the released weights for the 1/0 encoding**: a binary 0/1
+feature at that mean implies sd 0.48526 and a signed ±1 feature implies 0.78421, and the stored
+value matches the former. It is corroboration, **not proof**, and it says nothing about rank
+indexing. The project had never recognised it as evidence at all. And `scripts/phase3_generate.py` **cannot sample or seed**, so the proposed
 sampled conditions are blocked on tooling, not only on authorization.
+
+## Review corrections, 2026-12-24
+
+A second review of `bba1b7d7` accepted the principal corrections and closed the remaining
+scientific and protocol gaps. Each figure below was verified independently before the wording
+changed.
+
+| | Was | Is |
+|---|---|---|
+| Phase 4 / partition membership | the clarification "removes one candidate objection" | **Retained, and narrowed.** It resolves one previously outstanding **partition-membership** question — exclusion from the K562 training partition **and** the held-out perturbation split, during effect-size filtering. Exposure through other training sources **remains unresolved**; the dataset-family overlap and the Phase 4 measurements are unchanged; **still a training-family consistency check** |
+| Pretraining | MYC "appears in cell sentences throughout pretraining" | **Qualified.** No source examined states that. Only its absence is unestablished |
+| "Not fitted on the condition's measured response" | stated flatly | **Qualified** to the two partitions of the one screen the clarification names |
+| BatchNorm evidence | the mean 0.6205 alone, and "matches to four decimals" | **The variance is the discriminating test.** Binary 0/1 at `μ` has variance `μ(1 − μ)` → sd **0.48526**; signed ±1 has `1 − μ²` → sd **0.78421**; the decoder stores **0.4853**. Corroboration, **not proof** — assumptions recorded; rank indexing untouched. And 0.6205 vs 0.6206 are **close but distinct** |
+| Positional agreement | "13 of 25 positional signs" differ; "12 of 25 positional signs" agree | **22/25** gene membership; **12/25** identical signed tokens at corresponding positions; **25/25** signs when gene identity is ignored — the last an artefact of strict alternation, carrying no information. Example: position 6, `−RRP1B` vs `−TSR1` |
+| Endpoint edge cases | partially specified | **Closed.** Undefined P1/P2/P3 outcomes named rather than imputed; P2's denominator is the **pair's** `k = min(8, lenₐ, len_b)`; leave-one-seed-out has a stated failure mode; P3 is **stratified by termination** with naturally terminated generations as the primary population; unmappable symbols keep their rank and length features; the quartile formula retained with its description corrected and sizes worked for `n = 8, 9, 10, 11`; greedy controls and sampled generations never pooled |
+| Gap audit | "raw token ids written before parsing: **Present**" | **The reverse.** Parsing precedes the final write; four harness requirements added (persist-before-parse, output-directory refusal, unique run ids, immutable raw artifacts), and prompt-**input** checks distinguished from expected-hash enforcement |
+| Compute | "bounded at ≈ 6 hours"; "≈ 83–92 min" doubled | **An explicit formula** and four **projections, not bounds**: 25–28 min / 43–48 min / **80–88 min** / **4.9–5.5 h**. Loading and analysis separated |
+
+**Unchanged by this round:** the exploratory design, the seeds, the three conditions, the
+prohibition on reference selection, the frozen Phase 6D.1 protocol, the Phase 4 results and
+classification, and the recommendation to use the existing M4 Pro first.
 
 ## Historical record
 

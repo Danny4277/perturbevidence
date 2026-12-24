@@ -104,15 +104,22 @@ The six authorized clarifications, each checked against what the public record a
   `for is_up, g_list in ((1.0, up), (0.0, down))` and `for rank, g in enumerate(g_list)` —
   binary 1/0 and zero-based.
 * **OBS — and the shipped weights themselves agree with the code.** The first BatchNorm layer's
-  `is_up` running mean, read out of the released decoder and committed in
-  `benchmarks/decoder_investigation/k562_myc_cell0.json`, is **0.6205** — inside [0, 1], where a
-  ±1 encoding at the same up share would give roughly +0.241. This is **first-party numerical
-  evidence from the weights**, independent of both the clarification and the model card's prose.
-  The project had this figure since v0.1.3 without recognising what it showed.
+  `is_up` running statistics, read out of the released decoder and committed in
+  `benchmarks/decoder_investigation/k562_myc_cell0.json`, are **mean 0.6205, sd 0.4853**.
+  **Strengthened 2026-12-24:** the mean alone does not discriminate, since it shows range rather
+  than definition. **The variance does.** A binary 0/1 feature at mean `μ` has variance
+  `μ(1 − μ)`, so sd **0.48526** at this mean; a signed ±1 feature has variance `1 − μ²`, so sd
+  **0.78421**. The stored sd of **0.4853** matches the binary prediction to four decimal places
+  and is nowhere near the signed one. This is **numerical corroboration from the weights**,
+  independent of both the clarification and the model card's prose. It is **not proof**: it
+  does not independently establish the training encoding, exact population frequencies or rank
+  indexing — see the assumptions recorded in
+  [decoder-and-reference-assessment.md](decoder-and-reference-assessment.md). The project had
+  these figures since v0.1.3 without recognising what they showed.
 * **Verdict.** **This resolves the documented conflict in favour of the implementation.** The
   published description (PP §M.1.3, TR) and the released code (MC) disagree; the clarification
-  states that the shipped weights match the code, and the weights' own BatchNorm statistic
-  corroborates it. **Do not attribute this resolution to the preprint — the preprint documents
+  states that the shipped weights match the code, and the weights' own BatchNorm **mean and
+  variance together** corroborate it, without independently proving it. **Do not attribute this resolution to the preprint — the preprint documents
   the other encoding.**
 
 ### C. The expression decoder is intended for completed generations; the team used a maximum of 8,192 output tokens
@@ -202,7 +209,7 @@ The six authorized clarifications, each checked against what the public record a
 | Clarification | In the public record? | What only the clarification establishes |
 |---|---|---|
 | A — MYC excluded by effect-size filtering | **Mechanism yes** — condition-level regimes and thresholds, PP §M.2.2; quarantine rule, PP §M.2.3; TR Table M.4's Wilcoxon 3.7 for this family | **The membership.** No list is published, and no reading of MYC's biology follows |
-| B — 1/0 binary, zero-based ranks | **Contradicted** in PP §M.1.3 and TR; **matches** MC's released code; the weights' own `is_up` BatchNorm mean of 0.6205 corroborates 1/0 | **Which encoding the released weights were actually trained with** |
+| B — 1/0 binary, zero-based ranks | **Contradicted** in PP §M.1.3 and TR; **matches** MC's released code; the weights' own `is_up` BatchNorm statistics — running mean **0.6205** with running sd **0.4853**, where a binary 0/1 feature at that mean implies sd `sqrt(mu(1-mu))` = **0.48526** and a signed ±1 feature implies `sqrt(1-mu^2)` = **0.78421** — corroborate 1/0 | **Which encoding the released weights were actually trained with**, and **rank indexing**, which the variance test cannot reach |
 | C — 8,192 output tokens | **Yes** — MC's example default, which is a **maximum, not a required length** | **That the decoder is intended for completed generations**, and that this was the team's own budget |
 | D — trained on full-length outputs | **Partly** — PP §M.1.3; the stored BatchNorm means (1,022 up, 625 down) corroborate the order of magnitude | **"Exclusively", and the stated per-direction distribution** |
 | E — no hard sign constraint | **Yes** — "unconstrained raw residual shift", PP §M.1.3. The list-length sensitivity is **OBS**, measured here in v0.1.3 | **The training-distribution explanation** for that measured sensitivity. Deep-rank behaviour stays unexplained |

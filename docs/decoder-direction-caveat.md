@@ -55,9 +55,12 @@ revision and decoder checksums. It writes
    and 12 genes, 1.4–1.7 SD below those means. A mean and a standard deviation do not give
    the full training range, or how often lists this short occurred in training; they show
    only that these lists are far shorter than the average.
-2. **The flag pairing matches the notebook.** In training, `is_up` was 1 for 62.05% of
-   rows. That equals the share of the first length feature,
-   1,022 / (1,022 + 625) = 62.06%. The flag and the two length features are paired as the
+2. **The flag pairing matches the notebook.** In training, `is_up` averaged 0.6205 — a 62.05%
+   up share under a 1/0 reading. The share implied by the two length features,
+   1,022 / (1,022 + 625) = 62.06%, is **close but not equal**
+   *(corrected 2026-12-24: this read "that equals", and the two figures agree to three decimal
+   places rather than being identical; the near-agreement is a consistency check between two
+   stored statistics, not an identity)*. The flag and the two length features are paired as the
    notebook builds them.
 3. **Changing both list-length features restores agreement in the tested
    configurations.** The counterfactual keeps each run's own 25 genes, within-direction

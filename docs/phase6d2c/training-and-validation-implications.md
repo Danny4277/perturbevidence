@@ -124,11 +124,15 @@ fine-tuning screen. It establishes **nothing** about whether MYC was encountered
 the framing here is tightened so that no claim of absence is implied in either direction.
 Unresolved, as before:
 
-* **MYC as a gene token.** It is one of the 19,881 gene tokens, appears in cell sentences
-  throughout pretraining — PUB: "more than 564 million single-cell profiles represented as 500
-  billion tokens", with continued pre-training "on 445 million cell sentences spanning CZ
-  CELLxGENE and the Human Cell Atlas" (PP abstract, §M.1.2) — and in the completed M4 Pro
-  generation is emitted as `−MYC` at overall position 338, zero-based negative rank 168.
+* **MYC as a gene token.** It is one of the 19,881 canonical HGNC symbols in the gene
+  vocabulary, and in the completed M4 Pro generation it is emitted as `−MYC` at overall
+  position 338, zero-based negative rank 168. **Qualified 2026-12-24:** an earlier draft stated
+  that MYC "appears in cell sentences throughout pretraining". **No source examined here states
+  that.** What the sources state is the corpus's scale — PUB: "more than 564 million single-cell
+  profiles represented as 500 billion tokens", with continued pre-training "on 445 million cell
+  sentences spanning CZ CELLxGENE and the Human Cell Atlas" (PP abstract, §M.1.2). Whether, how
+  often and in what contexts the MYC token occurs in that corpus is **not published and was not
+  examined**; the point here is only that nothing establishes its absence.
 * **MYC perturbations in other fine-tuning datasets.** Not addressed by the clarification, and
   the generative vocabulary's membership remains unknown.
 * **PPI conditioning.** PUB: "biological priors derived from PPI networks ... provide the model
@@ -163,10 +167,15 @@ published pipeline; the second overstated what follows. Both are restated as pos
   differ systematically from the excluded set. Whether that is so for this screen depends on
   the regime assignment in Table A.2, **which could not be read**, and on the excluded
   conditions themselves, which are not published.
-* **It is possible that this matters for a prediction for an excluded condition.** The model was
-  not fitted on this condition's measured response, so the prediction is an extrapolation
-  rather than a reconstruction. Whether extrapolation to excluded conditions is systematically
-  worse is **not measured by anything available here**, and no magnitude of effect is claimed.
+* **It is possible that this matters for a prediction for an excluded condition.** **Qualified
+  2026-12-24:** an earlier draft said flatly that "the model was not fitted on this condition's
+  measured response", which asserts absence across **all** training sources and goes beyond what
+  the clarification establishes. What is established is exclusion from **the K562 training
+  partition and the held-out perturbation split of this one fine-tuning screen**. Within that
+  screen, then, the prediction is not a reconstruction of a fitted condition; whether the
+  condition's response was encountered through any other training source is **unresolved**, as
+  §5 records. Whether extrapolation to excluded conditions is systematically worse is **not
+  measured by anything available here**, and no magnitude of effect is claimed.
 * **The benchmark's representativeness is not at issue.** The preprint's reported settings are
   what they are. The question here is this condition's relationship to them, which is: it is
   not one of them.
@@ -194,8 +203,20 @@ shipped mean-delta vector and this dataset's own measured mean shift correlate a
 
 **The new information does not promote this analysis to independent biological validation, and
 it is not presented as doing so. The Phase 4 classification as a training-family consistency
-check is preserved exactly.** What the clarification does is remove one *candidate* objection —
-"the perturbation may itself be in training" — while leaving intact the objection Phase 4
+check is preserved exactly.**
+
+**The conclusion that is retained, stated in full.** The maintainer clarification resolves one
+previously outstanding question. MYC knockdown in K562 was excluded from both the K562 training
+partition and the held-out perturbation split during effect-size filtering. Possible exposure
+through other training sources remains unresolved. The existing dataset-family overlap and
+Phase 4 measurements are unchanged, and the analysis remains a training-family consistency
+check.
+
+**Scope of what that removes — narrowed 2026-12-24.** What the clarification removes is one
+*candidate* objection at the level of **that screen's two partitions**: "the perturbation may
+itself be in this screen's training partition or its held-out split." It does **not** remove the
+broader form of the objection, "the condition's response may have been encountered somewhere in
+training", which §5 records as unresolved. And it leaves wholly intact the objection Phase 4
 actually made: the cell line, assay, preprocessing, mean-shift prior and decoder are all from
 the training family, and the comparator is the model's own shipped vector. **It adds no new
 explanation of the measured agreement, and this phase attributes none.**

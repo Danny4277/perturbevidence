@@ -8,8 +8,10 @@ explicitly refused. **Nothing in the "proposals" section is implemented by this 
 | # | Change | File | Why |
 |---|---|---|---|
 | 1 | **Eight → eleven comparison examples** | `docs/phase6c/limitations.md` | A verified count error. Eleven JSON examples exist, `docs/phase6c/examples/README.md` says "Eleven", and `scripts/phase6c_examples.py --check` reports 11 |
-| 1a | **"Its first 4.9%" → a length ratio** | `docs/limitations.md` | 25/512 compares sizes. The T4 prediction is **not** the first 4.9% of the M4 Pro generation: they differ in 3 of 25 genes and 13 of 25 positional signs |
+| 1a | **"Its first 4.9%" → a length ratio** | `docs/limitations.md` | 25/512 compares sizes. The T4 prediction is **not** the first 4.9% of the M4 Pro generation: they differ in **3 of 25 genes by membership and 13 of 25 positions by gene identity** (positional signs agree 25 of 25 — an artefact of strict sign alternation; **corrected 2026-12-24**) |
 | 1b | **"The 0/25 disagreement" → the 0/25 agreement, i.e. 25/25 disagreement** | `docs/decoder-direction-caveat.md` | An inverted count. `sign_agreement_notebook_encoding: 0` is zero agreement out of 25 |
+| 1c | **"That equals" → close but distinct** | `docs/decoder-direction-caveat.md` | *Added 2026-12-24.* The `is_up` mean (0.6205) and the share implied by the length means (0.6206) agree to three decimals, not four, and are not identical |
+| 1d | **"12 of 25 positional signs" → 12 of 25 identical signed gene tokens at corresponding positions** | `docs/limitations.md` | *Added 2026-12-24.* Positional **signs** agree 25 of 25, because both runs alternate sign strictly; the informative figure is the 12 positions matching on sign **and** gene |
 | 2 | **Dated reconciliation note** recording that the MYC membership question has been answered by authorized maintainer clarification, and that the published sources still do not state it | `docs/limitations.md` | The repository's current-facing limitations should not leave a resolved question open-ended, and the resolution's provenance must be visible |
 | 3 | **Dated note** recording that the released example recommends and defaults to **sampling at temperature 0.7**, which the preprint also reports for evaluation, while this project's **reference** is greedy — *and* that a committed sampled run at T = 0.7 exists | `docs/limitations.md`, `docs/decoder-direction-caveat.md` | The divergence was under-recorded. **Corrected 2026-12-23:** the first version of this note said every prediction was greedy, which is wrong — `benchmarks/gpu_reference/sampled/` uses `do_sample=true, temperature: 0.7` |
 | 4 | **Dated note** recording that the **measured** list-length sensitivity (committed since v0.1.3) now has a maintainer-supplied explanation, that the published architecture is consistent with it, and that the deep-rank collapse remains unexplained | `docs/decoder-direction-caveat.md` | Keeps the measurement and the explanation apart, and keeps the two problems apart. **Corrected 2026-12-23:** the first version credited the clarification with more than it supplies and implied no such experiment existed |
@@ -35,7 +37,8 @@ No prior statement is deleted, reworded or back-dated.
 |---|---|---|
 | P4 | **Execute Phase 6D.3** as designed in [generation-experiment-protocol.md](generation-experiment-protocol.md), stage 1 and stage 2 only, on the Apple M4 Pro, at $0 | **Not authorized.** Requires separate written authorization, and is blocked on P4a until then |
 | P4a | **Close the two blocking generation-script gaps**: a `--do-sample`/`--temperature` path, and a `--seed` that seeds torch, numpy and `random` and is recorded | **Not authorized. Implementation work**, documented only. Without it the sampled conditions cannot be run |
-| P4b | Close the five non-blocking record-completeness gaps: resolved generation-config readback, a named dangling-sign count, a multi-run manifest covering failed attempts, a serving-context-window check, and a recorded tokenizer revision | **Not authorized. Implementation work**, documented only |
+| P4b | Close the non-blocking record-completeness gaps: resolved generation-config readback, a named dangling-sign count, a multi-run manifest covering failed attempts, a serving-context-window check, a recorded tokenizer revision, and **enforcement of an expected prompt hash** distinct from the existing prompt-input checks | **Not authorized. Implementation work**, documented only |
+| P4c | **Added 2026-12-24.** Close the four **harness** requirements before any multi-run batch: **persist the raw sequence before parsing it** (today `scripts/phase3_generate.py:311` parses before `:316` writes `token_ids.json`, so a parser exception loses the generation); **refuse an existing non-empty output directory** (today `:260` proceeds and overwrites in place); **unique run identifiers** per attempt; and **immutable raw artifacts** with their checksums recorded in P4b's manifest | **Not authorized. Implementation work**, documented only. Not a defect in the completed Phase 3 work — every committed run parsed successfully — but a twelve-run batch that expects failures is where it would matter |
 | P5 | Read the preprint's **Table M.4** and **Table A.2** from the PDF, which the HTML does not render, to establish whether the Nadig & Replogle K562 screen is a filtered or a bypassed screen | **Proposal.** Reading a public PDF; no download of weights or data. Would firm up one limitation in [source-reconciliation.md](source-reconciliation.md) |
 | P6 | Investigate the **deep-rank sign collapse** (273/512, 0/64) as its own question, since the truncation explanation does not cover it | **Proposal only — no design offered.** This phase did not find a source that addresses it, and designing an experiment for it is out of scope |
 
@@ -48,7 +51,7 @@ No prior statement is deleted, reworded or back-dated.
 | R3 | **Beginning Phase 6D.2B** | Still blocked: no qualifying independent dataset exists within the documented search scope |
 | R4 | **Promoting the Phase 4 analysis to independent biological validation** | The training-family overlap is confirmed by the preprint and is untouched by perturbation-level exclusion |
 | R5 | **Claiming demonstrated zero-shot generalization** | Exclusion from two partitions is not absence from the model's experience, and the published zero-shot regimes are defined by deliberate withholding, which this is not |
-| R6 | **Provisioning a GPU or TPU** | The proposed experiment is bounded at ≈ 6 hours at $0 on hardware already used, and its endpoints are indifferent to the accelerator. **No GPU speedup is claimed** — the earlier draft's "10–40×" estimate had no measured basis and is withdrawn. See [compute-feasibility.md](compute-feasibility.md) |
+| R6 | **Provisioning a GPU or TPU** | The proposed experiment projects to ≈ 43–48 min of generation at the measured length and ≈ 4.9–5.5 h if every sampled run reaches the budget — *projections at a measured greedy rate, not bounds* (**corrected 2026-12-24**; the earlier "bounded at ≈ 6 hours" is withdrawn) — at $0 on hardware already used, and its endpoints are indifferent to the accelerator. **No GPU speedup is claimed** — the earlier draft's "10–40×" estimate had no measured basis and is withdrawn. See [compute-feasibility.md](compute-feasibility.md) |
 | R8 | **Selecting, promoting or activating any run through the proposed protocol** | Reference selection was removed from the protocol entirely by the dated 2026-12-23 amendment |
 | R7 | **Any outreach** | No contact of any kind. |
 
@@ -74,8 +77,9 @@ sufficient:
 * **Cross-seed behaviour is entirely unmeasured.** One unseeded sampled run supports no statement
   about stability of the top eight genes per direction, which is exactly what retrieval uses.
 
-**What makes it tractable.** The cost is **$0**; the runtime is **≈ 43–48 minutes** at the
-measured generation length and **bounded at ≈ 6 hours** if every sampled run reaches the budget,
+**What makes it tractable.** The cost is **$0**; generation time projects to **≈ 43–48 minutes**
+at the measured generation length and **≈ 4.9–5.5 hours** if every sampled run reaches the budget
+— **projections at a measured greedy rate, not bounds**, since sampling throughput is untested —
 on the laptop that produced every existing Phase 3 artifact — in the same environment, so the new
 runs are directly comparable with the old ones. The endpoints, their operational definitions, the
 seeds and the depths are fixed in advance, in writing, before any outcome is seen.

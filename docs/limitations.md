@@ -24,10 +24,13 @@ observations, not measured rates.
     run in v0.1.4 (Apple M4 Pro, same pinned model and prompt, greedy) stopped on its own
     at EOS after 512 signed entries naming 507 distinct genes. The 25 entries here are
     **4.9% of that run's length** — a ratio of sizes, and **not** its first 4.9%: that run did
-    not reproduce this one, sharing 22 of 25 genes and 12 of 25 positional signs, with both
-    direction lists differing in membership
+    not reproduce this one, sharing 22 of 25 genes by membership and 12 of 25 **identical signed
+    gene tokens at corresponding positions**, with both direction lists differing in membership
     *(corrected 2026-12-23: this read "the 25 entries here are its first 4.9%", which implied a
-    prefix relationship the comparison contradicts; see [phase6d2c/](phase6d2c/README.md))*
+    prefix relationship the comparison contradicts; terminology corrected 2026-12-24: "12 of 25
+    positional signs" was wrong — both runs alternate sign strictly, so positional signs agree
+    25 of 25 and carry no information, while the figure that matters is the 12 positions whose
+    sign **and gene** both match; see [phase6d2c/](phase6d2c/README.md))*
     ([Phase 3 findings](phase3/findings.md)).
   - **The application still uses this 25-entry prediction.** The longer prediction is a
     research artifact in `benchmarks/phase3/`; the app does not generate, import or

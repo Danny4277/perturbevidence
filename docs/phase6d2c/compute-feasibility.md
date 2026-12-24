@@ -64,24 +64,47 @@ preprint states nothing about inference hardware requirements.
   **4.27–4.73 tokens/s** (1,026 tokens in 216.71 s and in 240.48 s) and one **measured** load of
   13.9–16.5 s:
 
-  | Scenario | Tokens per completed run | 12 runs | Basis |
-  |---|---|---|---|
-  | **As measured** | 1,026 | **≈ 43–48 min** + one load | **Measured** for two greedy runs; **assumed** for the ten sampled |
-  | Sampled runs half as long | ~513 | ≈ 25–28 min | Projection at the measured rate |
-  | Sampled runs twice as long | ~2,052 | ≈ 83–92 min | Projection at the measured rate |
-  | **Worst case: every sampled run reaches the budget** | 8,192 | **≈ 5.4–6.0 h** | Projection at the measured rate; the budget bounds it |
+  **The scenario formula, stated explicitly — revised 2026-12-24.** The batch is **two greedy
+  generations of 1,026 tokens** (conditions G and G′, whose length is *measured*) plus **ten
+  sampled generations** of a length that is *not* measured. So for a sampled length `L`:
 
-  **The budget bounds the worst case at about six hours on one laptop.** The rate is measured;
-  how many tokens a *sampled* run emits is not, and P1 and the entry-count endpoints exist to
-  measure it. Decoding mode may also affect throughput, which is untested here.
+  > total generated tokens = `2 × 1,026 + 10 × L`
+  > generation-only wall time = total ÷ rate, at **4.27–4.73 tokens/s**
+
+  | Scenario | Sampled `L` | Total tokens | **Generation only** | Basis |
+  |---|---|---|---|---|
+  | Sampled runs half as long | 513 | 7,182 | **≈ 25–28 min** | Projection at the measured rate |
+  | **As measured** | 1,026 | 12,312 | **≈ 43–48 min** | **Measured** for the two greedy runs; **assumed** for the ten sampled |
+  | Sampled runs twice as long | 2,052 | 22,572 | **≈ 80–88 min** | Projection at the measured rate |
+  | Every sampled run reaches the budget | 8,192 | 83,972 | **≈ 4.9–5.5 h** | Projection at the measured rate |
+
+  *Each figure above was recomputed from the formula this phase. An earlier draft gave ≈ 83–92
+  min for the doubled scenario and ≈ 5.4–6.0 h for the budget scenario; both were arithmetic
+  errors and are corrected.*
+
+  **Loading and analysis overhead are separate, and are not inside those figures.** One model
+  load is **measured at 13.9–16.5 s** and is incurred once for the batch if all twelve runs
+  share a process, or twelve times if they do not — stated as a choice to be recorded, not
+  assumed. Decoder analysis is CPU-only and is a few minutes; it is not part of the generation
+  figure.
+
+  **No runtime bound is claimed.** *Corrected 2026-12-24:* an earlier draft said "the budget
+  bounds the worst case at about six hours on one laptop". The last row is a **projection at the
+  measured rate**, not a bound: the rate itself was measured on greedy generation of this one
+  prompt, and **throughput under sampling is untested here**, so a slower rate would push every
+  figure up proportionally. The token *count* is bounded by the budget; the *time* is not
+  bounded by anything measured. How many tokens a sampled run emits is exactly what P1 and the
+  entry-count endpoints exist to measure.
 * **Software compatibility:** **already proven.** torch 2.15.0 + MPS ran this model, this
   prompt and this decoder to completion. No framework installation, no CUDA, no XLA.
 * **Reproducibility:** measured — byte-identical greedy repeats within this environment.
   Seeds for sampled runs are settable in the same stack.
 * **Accelerator utilization:** 4.27–4.73 tokens/s is slow in absolute terms. Whether MPS is
   poorly utilized *relative to other hardware* is **not measured here**, and no comparison is
-  asserted. What matters for this decision is that even the worst case is bounded at roughly
-  six hours on hardware the project already has.
+  asserted. What matters for this decision is that **every scenario above is hours, not days,
+  on hardware the project already has** — the slowest projection is ≈ 4.9–5.5 h. *(Revised
+  2026-12-24: this read "even the worst case is bounded at roughly six hours". It is a
+  projection at a rate measured under greedy decoding, not a bound.)*
 * **Cost: $0.** No billing, no credits, no provisioning.
 
 ### 2. Google Colab GPU — **not recommended**
@@ -154,7 +177,7 @@ preprint states nothing about inference hardware requirements.
 
 | Environment | Memory | Runtime for 12 runs | Reproducibility | Cost | Verdict |
 |---|---|---|---|---|---|
-| **Apple M4 Pro (MPS)** | **measured 14.53 GB allocated** (peak unmeasured); has run this model three times | **≈ 43–48 min** at measured length; **bounded ≈ 6 h** worst case, from the measured 4.27–4.73 tok/s | **measured: identical token ids across two greedy repeats, one environment** | **$0** | **Recommended as the initial platform** |
+| **Apple M4 Pro (MPS)** | **measured 14.53 GB allocated** (peak unmeasured); has run this model three times | **≈ 43–48 min** generation at the measured length, **≈ 4.9–5.5 h** projected if every sampled run reaches the budget, from the measured 4.27–4.73 tok/s. **Projections, not bounds** | **measured: identical token ids across two greedy repeats, one environment** | **$0** | **Recommended as the initial platform** |
 | Colab GPU (T4) | **unavailable** whether a completed generation fits in 16 GB | unavailable | poor — ephemeral hardware, moving library versions | $0 free tier | Not recommended |
 | Higher-memory GPU | ample | **unavailable** — no measured throughput for this model | good if pinned | **unavailable**, not $0 | Not recommended — not necessary for this question |
 | Cloud TPU | unavailable | unavailable | unavailable | not $0 | **Not recommended** — no contribution to these endpoints identified |
@@ -167,10 +190,14 @@ completed generation took 216.71 s and 240.48 s; and two greedy runs at the same
 environment** as the existing completed artifact, which is what makes them comparable with it —
 a different device would reintroduce precisely the confound this project has not resolved.
 
-**Total compute requirement:** one model load (measured 13.9–16.5 s) plus twelve completed
-generations. At the measured length that is **≈ 43–48 minutes of wall time**; if every sampled
-run instead reached the 8,192-token budget it is **≈ 6 hours**, which is the bound. Memory
-~14.5 GB **allocated** (peak unmeasured). Plus a few minutes of CPU for decoder analysis. **$0.**
+**Total compute requirement:** model loading (**measured** at 13.9–16.5 s per load) plus twelve
+completed generations, plus a few minutes of CPU for decoder analysis — the three reported
+separately, not as one number. Generation alone, at the measured rate of 4.27–4.73 tokens/s:
+**≈ 43–48 minutes** if the sampled runs match the measured greedy length, and **≈ 4.9–5.5 hours**
+if every sampled run instead reaches the 8,192-token budget. **Neither figure is a bound**
+(*corrected 2026-12-24* — the earlier "≈ 6 hours, which is the bound" is withdrawn): sampling
+throughput is untested, so the rate underlying both projections may not hold. Memory ~14.5 GB
+**allocated** (peak unmeasured). **$0.**
 
 **Why neither accelerator is presently necessary.** The question this experiment asks — how this
 model's generations behave across seeds, and how its decoder's sign agreement varies with rank

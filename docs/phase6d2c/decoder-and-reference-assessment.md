@@ -74,11 +74,41 @@ the features it was fitted on:
 Two things follow, from the released weights and nothing else:
 
 * **The `is_up` running mean is 0.6205, which lies inside [0, 1].** A ±1 encoding at the same
-  up-share would give a running mean near +0.241. The stored statistic is consistent with a
-  **1/0** feature and not with ±1 — **first-party numerical evidence, independent of the
+  up-share would give a running mean near +0.241. **The mean alone, however, does not settle
+  it** — the encoding could in principle be rescaled, and a mean inside [0, 1] is evidence of
+  range, not of the feature's definition. **The standard deviation is what discriminates**, and
+  it is stored alongside the mean.
+
+  **The variance test, 2026-12-24.** A BatchNorm running variance is an estimate of the
+  feature's variance over the training stream. For a two-valued feature at mean `μ`:
+
+  | Encoding | Variance at mean `μ` | Implied sd at `μ = 0.6205` |
+  |---|---|---|
+  | **Binary 0/1** | `μ(1 − μ)` | **0.48526** |
+  | **Signed ±1** | `1 − μ²` | **0.78421** |
+
+  **The decoder stores `sd = 0.4853`**, which matches the binary prediction to four decimal
+  places and is **nowhere near** the signed one. Mean and variance together are consistent with a
+  **1/0** feature and inconsistent with ±1 — **first-party numerical evidence, independent of the
   clarification and of the model card's prose**, for exactly the point clarification B makes.
-  The same file records that the up share implied by the stored list-length means (0.6206)
-  matches the `is_up` mean to four decimals, which is what a 1/0 flag would produce.
+
+  **Assumptions and limitations of reading BatchNorm running statistics, stated.** The argument
+  assumes the running statistics were accumulated over the training stream with the default
+  momentum and were not reset, overwritten or recomputed after training; that the feature in
+  this channel is the directional flag and the channel ordering is the one the released example
+  implies; and that the feature is two-valued, which is what both candidate encodings assert.
+  Running statistics are an **exponentially weighted** estimate, not an exact population moment,
+  so neither `μ` nor the sd is a population frequency: the up share is inferred from `μ` under
+  the binary reading, not measured. **This is numerical corroboration, not proof.** It does not
+  independently establish what the decoder was *trained* on — only what statistics the released
+  weights carry — and it says **nothing** about rank indexing, which the variance test cannot
+  reach. The encoding question is settled here by three agreeing sources (the released example,
+  the maintainer clarification, and these statistics), not by this one.
+* **Correction, 2026-12-24.** An earlier draft said the up share implied by the stored
+  list-length means matches the `is_up` mean "to four decimals". It does **not**: the file
+  records `batchnorm_is_up_mean` **0.6205** and `from_mean_list_lengths` **0.6206**. These are
+  **close but distinct**, agreeing to three decimal places, and the near-agreement is a
+  consistency check on the two statistics rather than an identity.
 * **The stored list-length means are 1,022 up and 625 down**, which is the same order of
   magnitude as the "hundreds to more than 1,000 genes per direction" of clarification D. The
   clarification and the shipped BatchNorm statistics agree.
@@ -203,11 +233,47 @@ evidence.
 | **2. Numerical decoder reproduction within tolerance** | Rebuilding the decoder on CPU from the pinned weights reproduces **both** T4 runs' `predicted_expr.npy` under `np.allclose`, rtol 1e-5, **atol 1e-4** — close, **not bit-exact** | `scripts/investigate_decoder.py`; `matches_committed_predicted_expr_within_tolerance: true` for both runs |
 | **3. Synthetic comparison-example reproducibility** | The eleven Phase 6C examples regenerate identically from the current code | `scripts/phase6c_examples.py --check` |
 | **4. Within-environment generation repeatability** | Two greedy M4 Pro runs at the same budget produced **identical token ids** | `reproduction_comparison.json`; `long8192_mps` and `long_repeat_mps` share a `token_ids.json` sha256 |
-| **5. Cross-device reproducibility** | **Not established, and the evidence is against it.** The T4 reference and the M4 Pro prefix differ in 3 of 25 genes and 13 of 25 positional signs | the committed comparison |
+| **5. Cross-device reproducibility** | **Not established, and the evidence is against it.** The T4 reference and the M4 Pro prefix differ in **3 of 25 genes by membership and in 13 of 25 positions by gene identity**; both sequences alternate sign strictly, so positional **signs** agree 25 of 25 and carry no information. **Terminology corrected 2026-12-24** — see below | the committed comparison, re-read this phase |
 
 **No T4 generation has ever been reproduced at all** — not bit-exactly and not approximately.
 Row 2 reproduces the *decoder arithmetic* applied to the T4 run's committed tokens; it does not
 re-run CellGemma, and the T4 tokens themselves have never been regenerated on any device.
+
+### Positional agreement, stated correctly
+
+**Correction, 2026-12-24.** Earlier drafts of this phase described the T4-versus-M4-Pro
+comparison as differing in "13 of 25 positional signs", and elsewhere as "12/25 sign-only
+positional agreement". **Both phrasings are wrong**, and they are wrong in opposite directions.
+Both sequences were re-read directly from
+`benchmarks/gpu_reference/greedy/generated_text.txt` and from the first 25 entries of
+`benchmarks/phase3/long8192_mps/decoder_occurrences.csv` (filtered to `budget_tokens == 1026`)
+this phase. Three different quantities, independently verified:
+
+| Quantity | Value | What it means |
+|---|---|---|
+| **Gene membership overlap** | **22 of 25** | 22 symbols appear in both 25-entry sets, ignoring position entirely. Three do not |
+| **Identical signed gene tokens at corresponding positions** | **12 of 25** | Positions 1, 2, 3, 4, 5, 7, 9, 11, 15, 17, 19, 21 carry the same sign **and** the same gene in both sequences |
+| **Matching signs at corresponding positions, gene identity ignored** | **25 of 25** | Every position carries the same sign in both |
+
+**The 25-of-25 figure is an artefact of the output format, not a finding.** Both generations
+alternate `+` and `−` strictly from the first token, so position parity determines the sign and
+the two sequences must agree on all 25. **Sign-only positional agreement carries no information
+about reproducibility** and is not evidence of anything; it is recorded here only so that no
+later reader mistakes it for agreement.
+
+What the earlier "13 of 25 positional signs" actually counted is the complement of the second
+row: **13 positions where the two sequences carry the same sign but a different gene.** That is
+a real quantity, and it is a *disagreement* count, not a sign disagreement.
+
+**One explicit example.** At **position 6**, the T4 reference emits **`−RRP1B`** and the M4 Pro
+generation emits **`−TSR1`**. Same position, same sign, different gene. (`−TSR1` is the T4
+reference's position 8, and `−RRP1B` appears in the M4 Pro generation much later, at overall
+position 164.)
+
+**The two generations remain separate runs** on different devices, with different software
+stacks, and neither is a prefix, a continuation or a reproduction of the other. The 12-of-25
+figure is the one that bears on cross-device reproducibility, and it is the one row 5 above
+cites.
 
 ## Part 3 — What the prior experiments already established
 
@@ -338,8 +404,9 @@ is in the **second** quartile. (`+GYPB` and `−WDR43` also occur a second time,
 
 **Correction, 2026-12-23: this says nothing about the reliability of the T4 reference, and an
 earlier draft wrongly implied that it did.** The quartile agreement figures are properties of
-artifact (4) — a *different run, on a different device*, which shares only 22 of 25 genes and
-12 of 25 positional signs with the reference. Where the reference's genes happen to land in
+artifact (4) — a *different run, on a different device*, which shares only 22 of 25 genes by
+membership and 12 of 25 identical signed gene tokens at corresponding positions with the
+reference (*terminology corrected 2026-12-24*). Where the reference's genes happen to land in
 another run's ranking is a statement about that other run. The reference's own decoded
 residuals disagree with its tokens **25 out of 25** times, and no quartile analysis changes
 that.
