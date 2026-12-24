@@ -51,6 +51,33 @@ the design; executing it is a different decision.
 >     refusal on an existing output directory, unique run identifiers, and immutable raw
 >     artifacts — and the prompt-**input** checks are distinguished from enforcement of an
 >     expected prompt hash. **Nothing is implemented, and no Python file is changed.**
+>
+> ## Dated pre-execution consistency clarification, 2026-12-25
+>
+> Three contained corrections, again **before any execution**, confined to this document. They
+> change no result, no endpoint and no design parameter:
+>
+> 14. **The recording rules no longer claim that existing runs persist complete token ids before
+>     parsing.** They do not: `scripts/phase3_generate.py:311` parses before `:316` writes
+>     `token_ids.json`. Persistence before parsing is stated as a **requirement of the proposed
+>     future harness**, consistent with gap 9. Periodic 64-token checkpointing cannot guarantee
+>     recovery of a complete generation, and an interruption before the first checkpoint leaves
+>     **no token checkpoint at all**.
+> 15. **The proposed `--overwrite` exception is removed.** A unique attempt identifier, a new
+>     directory per attempt, refusal on collision, preservation of incomplete and failed
+>     attempts, new identifiers for repeated experiments, and immutable checksummed raw
+>     artifacts are required instead. **The harness must offer no way to overwrite or delete
+>     prior experimental evidence.**
+> 16. **P3's sequence-processing order is fixed explicitly**, in eight numbered steps with a
+>     status table for every kind of thing a generation can contain, and **verified against the
+>     committed M4 Pro run record** (512 valid signed entries, 256 up, 256 down, one separately
+>     recorded empty symbol) by reading it, not by regenerating it.
+>
+> **Everything else is retained without modification**: the exploratory design; the greedy
+> baseline and repeat; ten sampled seeds 0–9; temperature 0.7; the 8,192-token maximum subject
+> to the existing context-window preflight; the P1, P2 and P3 primary endpoints; leave-one-seed-out
+> sensitivity; the separation of termination strata; the prohibition on reference selection and
+> activation; every scientific limitation; and every previously corrected numerical result.
 
 ## Purpose and what it is not
 
@@ -157,6 +184,60 @@ Operational rules:
 | **Per-generation aggregation** | P3 is computed **within each generation separately**. Across generations, the summary is the **median and range of the per-generation quartile proportions**, with `n` generations stated |
 | **Termination-stratified summaries** | **Added 2026-12-24.** Because list length drives the quartile boundaries, and a budget-exhausted generation is truncated by construction, P3 is summarized **separately for naturally terminated and for budget-exhausted generations**, each with its own `n`. **The primary population is the naturally terminated generations.** Budget-exhausted generations are reported as a **secondary, clearly labelled** stratum and are **never pooled** into the primary summary. A `stopped_early_without_eos` generation is reported in its own third stratum. If the primary stratum is empty, P3's primary summary is **undefined** and reported as such |
 | **Uncertainty** | Over **generations**, never over entries. See *Uncertainty* below |
+
+#### P3's sequence-processing order, fixed
+
+**Added 2026-12-25.** The rules above specify each case but left their **order** implicit, and
+order changes the answer: whether a dangling sign is removed before or after ranks are assigned
+determines every later entry's rank, and whether an unmappable symbol is removed before or after
+the directional lists are built determines `n_up` and `n_down`. The order is therefore fixed
+here, before execution:
+
+1. **Preserve the complete raw token sequence and its positions.** Nothing is removed from the
+   raw record at any stage; every step below produces annotations on it, not a replacement for
+   it. (This is what the persistence requirement in *Recording rules* exists to guarantee.)
+2. **Identify the well-formed signed gene entries** — a sign token immediately followed by a
+   gene symbol — keeping each one's position in the raw sequence.
+3. **Record separately, and do not discard:** malformed tokens, dangling signs, empty symbols
+   and stop tokens. Each is counted and listed with its position; none is silently dropped.
+4. **Exclude malformed entries and dangling signs before constructing the directional lists.**
+   Ranks and the `n_up` / `n_down` list-length features are built from the well-formed signed
+   entries only, so a trailing sign cannot inflate a list length or shift a rank.
+5. **Preserve every well-formed signed gene occurrence**, including **repetitions** and
+   **symbols absent from the decoder mapping**. Repeated occurrences are not merged, and an
+   unmappable symbol is still a thing the model emitted.
+6. **Assign within-direction ranks and quartiles** from exactly that set of well-formed signed
+   entries, by the formula below.
+7. **Exclude unmappable genes from P3 *scoring only*.** They keep the directional ranks assigned
+   at step 6 and keep contributing to `n_up` and `n_down`; only the residual-sign comparison is
+   skipped, and the exclusion is counted per quartile.
+8. **Apply the existing rules** for zero and non-finite residuals, undefined quartiles after
+   exclusions, and low-denominator quartiles.
+
+**Status of each thing a generation can contain:**
+
+| Kind | Counted in `n_up` / `n_down` | Gets a within-direction rank | Scored in P3 | Recorded separately |
+|---|---|---|---|---|
+| **Valid, mapped entry** | yes | yes | **yes** | — |
+| **Valid, unmapped entry** (symbol absent from the decoder's gene order) | **yes** | **yes** | **no** | yes, listed by symbol and counted per quartile |
+| **Repeated occurrence** of a valid entry | yes, each occurrence | yes, each at its own rank | yes, each independently | yes, occurrence index and positions |
+| **Malformed token** | no | no | no | yes, listed individually with position |
+| **Dangling sign** (trailing sign with no gene) | **no** | no | no | yes, counted and positioned |
+| **Empty symbol** (a sign paired with no resolvable symbol) | **no** | no | no | yes, counted |
+| **Stop token** (`<eos>`, end-of-turn) | no | no | no | yes, as the termination record |
+
+**Verified against the committed M4 Pro run record.** `benchmarks/phase3/long8192_mps/run.json`
+records, for the completed generation: `valid_signed_genes` **512**, `n_up` **256**, `n_down`
+**256**, `empty_symbols` **1**, `malformed_tokens` **[]**, `out_of_vocabulary_genes` **[]**,
+`duplicate_genes` five (`+GYPB`, `−NOLC1`, `−NOP16`, `−POLR3G`, `−WDR43`),
+`strictly_alternating_signs` **true**, and `termination.reason` **`eos`** with
+`hit_budget: false`. The order above **reproduces exactly that partition**: the trailing sign
+before `<eos>` is excluded at step 4 and survives as the separately recorded empty symbol rather
+than becoming a 513th entry or a 257th positive one; the five repeated genes are preserved at
+step 5 as distinct occurrences, which is why 512 entries name 507 distinct symbols; and no
+symbol needed step 7, since `out_of_vocabulary_genes` is empty. **This record was read, not
+regenerated** — no generation, decoding or retrieval was run, and step 7's unmapped branch is
+therefore **specified but unexercised** by any existing artifact.
 
 #### The quartile formula, described correctly
 
@@ -268,8 +349,19 @@ output file. This matches the schema the existing `benchmarks/phase3/*/run.json`
   already carry exactly these fields, and the existing pair (`token_budget` at a budget of 50,
   `eos` at a budget of 8,192) is why this is non-negotiable: **a generation budget is not
   proof of the termination reason.**
-* **Raw token sequences.** The full `token_ids` array is written for every run, before any
-  parsing, as the existing runs do.
+* **Raw token sequences — persistence before parsing is a *requirement of the future harness*,
+  not an existing property.** *Corrected 2026-12-25.* An earlier version of this bullet said the
+  full `token_ids` array is written "before any parsing, as the existing runs do". **The existing
+  script does the opposite**: `scripts/phase3_generate.py:311` parses the decoded text, and only
+  then does `:316` write `token_ids.json`. A parser exception therefore discards the completed
+  generation. **Periodic checkpointing does not close this.** `partial_token_ids.json` is written
+  every `CHECKPOINT_EVERY = 64` generated tokens (`:45`, `:192`), so at best it holds a prefix
+  truncated to a 64-token boundary, never the complete sequence; **an interruption before the
+  first checkpoint leaves no token checkpoint at all**; and the success path deletes the file at
+  `:325`. The requirement for this experiment is therefore: **write the raw token ids and the
+  decoded text first, checksum them, and parse afterwards**, with any parsing failure recorded in
+  the run file rather than able to destroy the generation. See **gap 9** in the
+  implementation-gap audit, with which this bullet is now consistent.
 * **Repeated occurrences.** Every occurrence of every gene is recorded with its position,
   within-direction rank and occurrence index. **No silent deduplication.**
 * **Incomplete and malformed generations.** A run that ends on `token_budget`, emits a
@@ -377,9 +469,30 @@ is modified.**
 | 7 | **No tokenizer revision recorded** separately from the model revision | `record` fields | Record the tokenizer revision alongside the model's |
 | 8 | **The expected prompt hash is not enforced.** *Added 2026-12-24.* The script verifies prompt **inputs** and then records the assembled prompt's sha256; it never compares that sha256 with an expected value | `scripts/phase3_generate.py:275-280` records `prompt.sha256` and `input_checks_vs_committed_reference`; the abort at `scripts/phase3_lib.py:122-124` is on the input checks, not the hash | Accept an expected prompt sha256 and **abort on mismatch**, keeping the existing input checks as a separate, earlier gate. The two are different guarantees and should be reported as two fields |
 | 9 | **The complete raw sequence is persisted only after parsing.** *Added 2026-12-24.* `parse_signed_genes(result["text"], …)` runs at `scripts/phase3_generate.py:311`, **before** `token_ids.json` is written at `:316`. A parser exception therefore loses the completed generation: the only surviving artifact is the last periodic `partial_token_ids.json`, which by construction holds a prefix at a 64-token checkpoint boundary (`CHECKPOINT_EVERY = 64`, `:45`), and which the success path deletes at `:325` | `scripts/phase3_generate.py:309-325` read directly this phase | **Persist first, parse second.** Write the raw token ids and the decoded text, checksum them, and only then parse — with parsing failures recorded in the run file rather than able to discard the generation |
-| 10 | **No refusal on an existing output directory.** *Added 2026-12-24.* `out_dir.mkdir(parents=True, exist_ok=True)` (`scripts/phase3_generate.py:260`) proceeds into a populated directory, and each artifact is written with `write_text`, so a re-run under the same `--name` **overwrites the previous run's files in place** | read directly this phase | Refuse to start when the output directory exists and is non-empty, unless an explicit `--overwrite` is passed and recorded |
-| 11 | **No unique run identifier.** *Added 2026-12-24.* A run is identified only by the `--name` the operator types; nothing distinguishes two attempts with the same name, and nothing ties a directory to a specific attempt | `record` has `name` and `created`, neither unique | Generate a unique run id per attempt, record it in the run file, and make it part of the output path, so twelve runs plus any failed attempts cannot collide |
+| 10 | **No refusal on an existing output directory.** *Added 2026-12-24.* `out_dir.mkdir(parents=True, exist_ok=True)` (`scripts/phase3_generate.py:260`) proceeds into a populated directory, and each artifact is written with `write_text`, so a re-run under the same `--name` **overwrites the previous run's files in place** | read directly this phase | **Refuse on collision, with no override.** *Revised 2026-12-25 — the `--overwrite` option an earlier version proposed is **removed**, not merely discouraged.* See the attempt-directory requirements below |
+| 11 | **No unique run identifier.** *Added 2026-12-24.* A run is identified only by the `--name` the operator types; nothing distinguishes two attempts with the same name, and nothing ties a directory to a specific attempt | `record` has `name` and `created`, neither unique | Generate a unique **attempt identifier** per attempt, record it in the run file, and make it part of the output path, so twelve runs plus any failed attempts cannot collide |
 | 12 | **Raw artifacts are not immutable.** *Added 2026-12-24.* Nothing marks `token_ids.json`, `generated_text.txt` or `prompt.txt` read-only after writing, and gap 10 means a later run can replace them | read directly this phase | Write raw artifacts once, set them read-only, and record their checksums in the multi-run manifest of gap 5 so later tampering or overwriting is detectable |
+
+#### Attempt directories: the requirements, with no overwrite path
+
+**Revised 2026-12-25.** The earlier draft of gap 10 proposed refusing an existing output
+directory "unless an explicit `--overwrite` is passed and recorded". **That exception is
+removed.** An experiment whose purpose is to characterize generation behaviour — including its
+failures — cannot have a supported path that destroys evidence, and a flag that is recorded in
+the file it overwrites records nothing. The requirements a future harness must meet:
+
+| # | Requirement |
+|---|---|
+| 1 | **A unique attempt identifier** for every attempt, generated by the harness rather than typed, recorded in the run file and in the multi-run manifest |
+| 2 | **A new output directory for every attempt**, named by that identifier, created fresh |
+| 3 | **Refusal on an attempt-directory collision.** If the directory exists, the harness **stops**. There is no `--overwrite`, no `--force` and no interactive confirmation that proceeds |
+| 4 | **Incomplete and failed attempts are preserved** exactly as they ended — crashes, out-of-memory, interruptions, malformed output and budget exhaustion all keep their directory and their manifest entry |
+| 5 | **A repeated experiment receives new identifiers.** Re-running the batch creates a new set of attempt directories beside the old ones; it never reuses, reopens or replaces them |
+| 6 | **Raw artifacts are immutable, with recorded checksums** — written once, set read-only, and checksummed into the manifest so later alteration is detectable |
+| 7 | **No overwrite or deletion of prior experimental evidence through the harness.** The harness provides no operation that removes or replaces a previous attempt's artifacts. Housekeeping of old results, if ever needed, is a deliberate act outside it |
+
+**These are documentation requirements only.** Nothing here is implemented, no Python file is
+changed by this phase, and the harness itself is not authorized.
 
 Gaps 1 and 2 are blocking: **the proposed sampled conditions cannot be run, or recorded
 reproducibly, with the script as it stands.** **Gaps 9–12 are a harness requirement** rather
