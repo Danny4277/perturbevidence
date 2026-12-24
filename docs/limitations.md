@@ -166,3 +166,32 @@ observations, not measured rates.
   1.8 GB. Details: [step6-deployment-testing.md](step6-deployment-testing.md).
 - TPU verification of CellGemma (Step 1.4) is incomplete, blocked on v6e capacity, so the
   prediction has only been produced on a GPU.
+
+## Reconciliation note, 2026-12-23
+
+Technical clarifications were received from a member of the CellGemma team through direct
+correspondence and are summarized here with permission. They do not imply collaboration,
+affiliation, endorsement or approval of this project. Full reconciliation against the primary
+published sources is in [phase6d2c/](phase6d2c/README.md); the points that bear on the
+limitations above:
+
+- **Whether MYC knockdown in K562 was held out is no longer an open question.** It was excluded
+  during effect-size filtering and belongs to neither the K562 training partition nor the
+  held-out perturbation split. **The published sources still do not state this** — the filtering
+  mechanism and thresholds are published, the membership is not. The *reason* for the exclusion,
+  and any MYC effect size, remain unknown and must not be inferred. This does **not** make the
+  Phase 4 analysis independent biological validation: the Nadig & Replogle K562 CRISPRi family,
+  the preprocessing, the mean-shift prior and the `k562` decoder are all still from the training
+  family ([phase4/findings.md](phase4/findings.md) stands as written).
+- **The committed reference diverges from released generation practice on two counts.** The
+  preprint reports evaluation with stochastic temperature sampling at T = 0.7, and the released
+  model card's own `predict`/`generate` defaults are `temperature=0.7` with `do_sample=True` and
+  `max_new_tokens=8192`. Every prediction this project holds was generated **greedily**, and the
+  shipped reference is a **50-token** run. The 8,192 figure was already recorded above; the
+  sampling default was not.
+- **The decoder is intended for completed generations**, and was trained on full-length outputs.
+  The decoded values for the 25-entry reference therefore come from list-length features far
+  outside the decoder's training distribution. Decoded values stay experimental, as above.
+- **No prediction, artifact or production file was changed**, and no new prediction was
+  generated. Primary citation: Wang et al., bioRxiv 2026,
+  [doi:10.64898/2026.12.02.770332](https://doi.org/10.64898/2026.12.02.770332).

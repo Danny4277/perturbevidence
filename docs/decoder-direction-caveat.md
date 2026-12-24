@@ -209,3 +209,26 @@ biologically right.
   explanation for the top of the list (25/25) and shows signs collapsing in the bottom
   quarter. The v0.1.3 wording ("unconfirmed"; "no full-length prediction has been
   decoded") remains in the v0.1.3 release notes as a historical record.
+- **2026-12-23 (Phase 6D.2C).** Clarifications from a member of the CellGemma team, received
+  by direct correspondence and summarized with permission, bear on this page. They do not
+  imply collaboration, affiliation, endorsement or approval of this project. Reconciled
+  against the primary sources in [phase6d2c/](phase6d2c/README.md):
+  - **The truncation explanation is supported.** The decoder is intended for completed
+    generations and was trained on full-length outputs, typically hundreds to more than 1,000
+    genes per direction, so a 25-entry list sits far outside the list-length features it was
+    fitted on. The preprint independently describes the reconstruction head as emitting an
+    **unconstrained** raw residual shift, so nothing in the architecture prevents a decoded
+    sign from contradicting its token. The hypothesis recorded on 2026-12-14 and 2026-12-15 was
+    right, and stays a hypothesis: no experiment has varied the list-length features against
+    the released weights under controlled conditions.
+  - **The withdrawal of the "direction-encoding issue" is confirmed.** The released decoders
+    were trained with binary 1/0 directional features and zero-based ranks, matching the model
+    card implementation — which is the encoding this project has always used. The preprint and
+    the technical report both describe ±1 and one-based ranks; that published description
+    conflicts with the released code, and the weights follow the code.
+  - **The deep-rank collapse is still unexplained.** 273/512 overall and 0/64 in each direction
+    list's bottom quarter come from a *completed* generation, whose list lengths are exactly what
+    the decoder was fitted on, so truncation cannot account for them. Next step 2 below is
+    answered for truncated lists and **unanswered** for the lower half of a full-length list.
+  - **Released practice is sampling at temperature 0.7.** Every run on this page is greedy.
+  - No decoded value, prediction or committed artifact was changed.

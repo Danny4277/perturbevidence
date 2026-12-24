@@ -144,6 +144,14 @@ Each of these is a first-party statement, cited by section in the audit, not an 
 1. **Whether MYC was held out — still unknown.** The rule is documented; the membership is not
    published, and the public request for split manifests is unanswered. This is unchanged from
    Phase 6D.1 and is the most consequential unknown.
+   *(Forward reference, 2026-12-23: answered in [Phase 6D.2C](../phase6d2c/README.md) by an
+   authorized clarification from a member of the CellGemma team — MYC knockdown in K562 was
+   excluded during effect-size filtering and is in neither partition. The statement above
+   remains the correct record of what the public sources said, and still do: the membership is
+   not published. The encoding conflict recorded in
+   [cellgemma-documentation-audit.md](cellgemma-documentation-audit.md) is resolved there too,
+   in favour of the model card's implementation. Neither resolution relaxes any Phase 6D.1
+   criterion, and Phase 6D.2B remains blocked.)*
 2. **No independent dataset.** See result 1 above.
 3. **The generative vocabulary's membership is unknown**, so a gene's absence from a prediction
    still cannot be read as inability to emit. Knowing the count is 19,881 does not say which genes.
