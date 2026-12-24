@@ -22,9 +22,12 @@ observations, not measured rates.
     token was not recorded ([provenance](../benchmarks/gpu_reference/provenance.json)).
   - **Scope:** they say nothing about genes further down the list. An experimental local
     run in v0.1.4 (Apple M4 Pro, same pinned model and prompt, greedy) stopped on its own
-    at EOS after 512 signed entries naming 507 distinct genes; the 25 entries here are its
-    first 4.9%. That run did not reproduce this one exactly: they share 22 of 25 genes,
-    and both direction lists differ in membership
+    at EOS after 512 signed entries naming 507 distinct genes. The 25 entries here are
+    **4.9% of that run's length** — a ratio of sizes, and **not** its first 4.9%: that run did
+    not reproduce this one, sharing 22 of 25 genes and 12 of 25 positional signs, with both
+    direction lists differing in membership
+    *(corrected 2026-12-23: this read "the 25 entries here are its first 4.9%", which implied a
+    prefix relationship the comparison contradicts; see [phase6d2c/](phase6d2c/README.md))*
     ([Phase 3 findings](phase3/findings.md)).
   - **The application still uses this 25-entry prediction.** The longer prediction is a
     research artifact in `benchmarks/phase3/`; the app does not generate, import or
@@ -183,15 +186,32 @@ limitations above:
   Phase 4 analysis independent biological validation: the Nadig & Replogle K562 CRISPRi family,
   the preprocessing, the mean-shift prior and the `k562` decoder are all still from the training
   family ([phase4/findings.md](phase4/findings.md) stands as written).
-- **The committed reference diverges from released generation practice on two counts.** The
+- **The committed *reference* diverges from released generation practice on two counts.** The
   preprint reports evaluation with stochastic temperature sampling at T = 0.7, and the released
-  model card's own `predict`/`generate` defaults are `temperature=0.7` with `do_sample=True` and
-  `max_new_tokens=8192`. Every prediction this project holds was generated **greedily**, and the
-  shipped reference is a **50-token** run. The 8,192 figure was already recorded above; the
-  sampling default was not.
-- **The decoder is intended for completed generations**, and was trained on full-length outputs.
-  The decoded values for the 25-entry reference therefore come from list-length features far
-  outside the decoder's training distribution. Decoded values stay experimental, as above.
+  model card recommends sampling and defaults to `temperature=0.7` with `do_sample=True` and
+  `max_new_tokens=8192` — a **maximum**, not a required output length. The shipped reference is
+  **greedy** and **50 tokens**. The 8,192 figure was already recorded above; the sampling
+  recommendation was not.
+  *(Corrected 2026-12-23: the first version of this note said "every prediction this project
+  holds was generated greedily". That is wrong. `benchmarks/gpu_reference/sampled/` is a
+  committed prediction artifact generated with `do_sample=true` and `temperature: 0.7`, kept for
+  run-to-run comparison and refused for reports. What is true is that the reference is greedy,
+  that both T4 runs used a 50-token budget, and that **no committed run is both sampled and
+  generated to completion**.)*
+- **Neither T4 run's termination reason was recorded**, nor its seed, prompt hash, dtype, raw
+  token ids, timing or memory use. Each is a 25-entry prediction generated under a 50-token
+  budget, with the termination reason unrecorded.
+  [`provenance.json`](../benchmarks/gpu_reference/provenance.json) records a reasoned guess and
+  says an end-of-turn stop cannot be ruled out; that record stands, and nothing in Phase 6D.2C
+  rests on which it was.
+- **The decoder is intended for completed generations**, and was trained on full-length
+  outputs. This project had **already measured** the resulting sensitivity: holding the
+  reference's 25 genes, ranks and baselines fixed and varying only the two list-length features
+  moves sign agreement from 0/25 to 25/25 as the pair rises from (16, 9) to (124, 76)
+  (`scripts/investigate_decoder.py`, committed since v0.1.3). The clarification supplies the
+  explanation for that measured sensitivity. **No list length is described here as inside or
+  outside a *validated* training range** — the decoder's stored statistics give means, not a
+  range. Decoded values stay experimental, as above.
 - **No prediction, artifact or production file was changed**, and no new prediction was
   generated. Primary citation: Wang et al., bioRxiv 2026,
   [doi:10.64898/2026.12.02.770332](https://doi.org/10.64898/2026.12.02.770332).

@@ -46,21 +46,63 @@ there is no published CellGemma metric for it, and nothing about this prediction
 compared with the preprint's reported performance. The 32 held-out settings do not include it.
 
 ### 3. Perturbation-level exclusion
-**Resolved by CLAR as to the fact; unresolved as to the value.** The documented purpose of
-the filter is to remove conditions that fail to show a genuine transcriptional response. Two
-consequences follow, and the second is easy to get backwards:
+**Resolved by CLAR as to the fact; everything about the value and the reason is unresolved.**
 
-* Exclusion by this filter **cannot be read as evidence of a strong MYC response**. If
-  anything the documented purpose points the other way — the filter removes conditions whose
-  measured shift was too small or too poorly calibrated to be treated as a genuine effect.
-* **Which criterion it failed, and at what value, is not established.** The thresholds are
-  published as a range (Wilcoxon effect scores 3.0 to 4.2, or |LFC| ≥ 2.0) and the
-  dataset-by-dataset regime is in **Table A.2, which could not be read**; whether the
-  Nadig & Replogle K562 screen is a "filtered screen" or one that "bypass[es] filtering" is
-  therefore **unknown**. No MYC effect size, no applied threshold and no reason beyond
-  "effect-size filtering" may be inferred.
+**Correction, 2026-12-23.** An earlier draft argued from the filter's documented purpose that
+exclusion "cannot be read as evidence of a strong MYC response" and that "if anything the
+documented purpose points the other way — the filter removes conditions whose measured shift
+was too small". **The second half of that was an inference the evidence does not support**, and
+it is withdrawn. What may be said:
 
-**This project must not state or imply a MYC effect size, a specific threshold, or a cause.**
+* **What the maintainer established:** MYC knockdown in K562 was excluded during effect-size
+  filtering, and is in neither partition. That is the whole of it.
+* **Exclusion is not evidence of a strong MYC response.** A condition that was filtered out was
+  not retained as a qualifying differential-expression condition.
+* **Exclusion is equally not evidence that MYC CRISPRi is biologically inactive in K562.** The
+  published purpose describes what the filter is *for* at the level of a screen; it does not
+  license reading any individual exclusion as a finding about that perturbation's biology.
+  Guide efficiency, cell-line-specific behaviour, depth, replicate structure and
+  pipeline-specific calibration all bear on whether a condition passes, and none of them is
+  recoverable here.
+* **No effect size, threshold or criterion may be inferred.** Not the MYC effect size, not
+  which criterion it failed, not by how much. See the threshold reconciliation below for why
+  even the applicable threshold is uncertain.
+
+**This project must not state or imply a MYC effect size, a specific applied threshold, a
+cause, or any claim about MYC CRISPRi's biological activity in K562.**
+
+### Reconciling the thresholds: Table M.4, PP §M.2.2, and what each governs
+
+**Correction, 2026-12-23.** An earlier draft of
+[source-reconciliation.md](source-reconciliation.md) said Table M.4's contents "could not be
+read". That is true of the **preprint's HTML**, and it overlooked that **Phase 6D.2A read
+Table M.4 from the technical-report PDF** and recorded its row for this project's decoder
+family. The record stands at `docs/phase6d2a/cellgemma-documentation-audit.md:92-94` and
+`docs/phase6d2a/README.md:128-131`.
+
+| Parameter | Value | Source | What it governs |
+|---|---|---|---|
+| Pseudobulk k | 3 | TR §M.2.2, **Table M.4**, Nadig & Replogle row | Preprocessing |
+| Target library depth S | 12,142 | same | Preprocessing |
+| **DEG selection threshold** | **Wilcoxon score ≥ 3.7** | same, as Phase 6D.2A labelled it | **Which genes enter a condition's differential list** |
+| **Condition-level QC** | "calibrated Wilcoxon effect scores (3.0 to 4.2) or absolute LFCs (abs LFC ≥ 2.0)" | **PP §M.2.2** | **Which conditions are retained at all** |
+| Per-screen QC regime assignment | filtered, versus "targeted screens and standardized benchmarks bypass filtering" | **PP Table A.2 — not readable** | Whether this screen is filtered at all |
+
+**Three levels, and they must not be collapsed:**
+
+1. **Gene selection** — which genes are called differentially expressed within a condition.
+2. **Condition-level filtering** — which conditions survive QC. This is the level the
+   clarification speaks to.
+3. **An individual perturbation's measurement** — the actual MYC/K562 effect size. **Not
+   published, not inferable, and not stated anywhere in this phase.**
+
+**What can honestly be said about 3.7.** It lies inside the published 3.0–4.2 range, so it is
+plausibly the Nadig & Replogle instantiation of the calibrated score PP §M.2.2 describes.
+**But Phase 6D.2A labelled the Table M.4 row a *DEG selection* threshold, and whether that row
+is a gene-level or a condition-level criterion is not established.** The two readings are not
+reconciled by any source available here, and nothing in this phase depends on which is right.
+A threshold row existing for this family at all is *consistent with* its being a filtered
+rather than a bypassed screen, but the regime assignment is in Table A.2, which remains unread.
 
 ### 4. Dataset-family overlap
 **Unchanged, and still the binding fact for Phase 4.** The Nadig & Replogle Perturb-seq K562
@@ -75,27 +117,28 @@ preprocessing, the mean-shift prior or the decoder from the training family. **T
 that made Phase 4 a training-family consistency check is untouched.**
 
 ### 5. Possible exposure through other training sources
-**Still unresolved.** MYC is one of the most studied genes in human biology and the
-pretraining corpora are very large — PUB: "more than 564 million single-cell profiles
-represented as 500 billion tokens", with continued pre-training "on 445 million cell
-sentences spanning CZ CELLxGENE and the Human Cell Atlas" (PP abstract, §M.1.2). Exclusion
-from one fine-tuning screen's perturbation list says nothing about:
+**Still unresolved, and the clarification does not speak to it.**
 
-* MYC's behaviour as a **gene token** — it is one of the 19,881 gene tokens, appears in cell
-  sentences throughout pretraining, and in this project's own full-length generation `−MYC`
-  is emitted as an entry at rank ~431 of 512.
-* **MYC perturbations in other fine-tuning datasets.** The generative vocabulary membership
-  question from Phase 6D.2A (README condition 4) is unchanged: size documented as 19,881,
-  membership unknown.
-* **PPI conditioning.** PUB: "biological priors derived from PPI networks ... provide the
-  model with known functional relationships among genes" (PP §1), and MC/PP show STRING
-  interactome triples in the prompt. MYC's functional neighbourhood is well represented in
-  STRING regardless of any perturbation split.
+**Correction, 2026-12-23.** The clarification establishes exclusion from two partitions of one
+fine-tuning screen. It establishes **nothing** about whether MYC was encountered elsewhere, and
+the framing here is tightened so that no claim of absence is implied in either direction.
+Unresolved, as before:
 
-**No zero-shot generalization claim follows, and none is made.** Exclusion from one screen's
-perturbation list is not the same as the model never having seen MYC, and the published
-zero-shot regimes ("Unseen Perturbations", "Unseen MoAs") are defined by *withholding from
-training*, not by QC exclusion. MYC/K562 is in neither regime.
+* **MYC as a gene token.** It is one of the 19,881 gene tokens, appears in cell sentences
+  throughout pretraining — PUB: "more than 564 million single-cell profiles represented as 500
+  billion tokens", with continued pre-training "on 445 million cell sentences spanning CZ
+  CELLxGENE and the Human Cell Atlas" (PP abstract, §M.1.2) — and in the completed M4 Pro
+  generation is emitted as `−MYC` at overall position 338, zero-based negative rank 168.
+* **MYC perturbations in other fine-tuning datasets.** Not addressed by the clarification, and
+  the generative vocabulary's membership remains unknown.
+* **PPI conditioning.** PUB: "biological priors derived from PPI networks ... provide the model
+  with known functional relationships among genes" (PP §1). MYC's functional neighbourhood is
+  well represented in STRING independently of any split.
+
+**No claim of complete absence from training or pretraining is made, and none is supportable.**
+**No zero-shot generalization claim follows either.** The published zero-shot regimes ("Unseen
+Perturbations", "Unseen MoAs") are defined by deliberate withholding from training; QC
+exclusion is a different mechanism, and MYC/K562 is in neither regime.
 
 ### 6. Independence of any available experimental measurements
 **Unchanged, and still negative.** Phase 6D.2A found no qualifying independent dataset within
@@ -108,21 +151,28 @@ CRISPRi knockdown **of the predicted target** by the same mechanism, and the §4
 floor. **No eligibility criterion is relaxed, and E2 remains blocked.**
 
 ### 7. Selection bias and representativeness of effect-size filtering
-**A new consideration, and it cuts against the prediction's standing rather than for it.**
-The filter's documented purpose is to retain conditions with a genuine transcriptional shift.
-If MYC/K562 was removed by it, then the prediction this application ships is a prediction for
-a condition that the model's own training pipeline judged unsuitable for training:
+**A possibility worth recording, not a finding.**
 
-* **The model was never fitted on this condition's measured response**, so the prediction is
-  an extrapolation from related conditions, not a reconstruction of a condition it learned.
-* **The training distribution is enriched for conditions that pass the filter.** Both the
-  generative model and the K562 decoder saw sequences from responsive conditions only (in the
-  filtered regime). A condition excluded for insufficient measured response is, by
-  construction, atypical of what the decoder was fitted on — which is a second,
-  independent reason to treat decoded magnitudes for it with caution, alongside the
-  truncation effect in [decoder-and-reference-assessment.md](decoder-and-reference-assessment.md).
-* **Representativeness of the benchmark is unaffected** — the preprint's 32 settings are
-  what they are; this is about *this* condition's relationship to them, which is: none.
+**Correction, 2026-12-23.** An earlier draft asserted that the training distribution "is
+enriched for conditions that pass the filter" and that this gives "a second, independent reason
+to treat decoded magnitudes for it with caution". The first is a reasonable reading of the
+published pipeline; the second overstated what follows. Both are restated as possibilities:
+
+* **It is possible that excluded conditions are systematically unlike retained ones.** If a
+  filter retains conditions showing a qualifying transcriptional shift, the retained set may
+  differ systematically from the excluded set. Whether that is so for this screen depends on
+  the regime assignment in Table A.2, **which could not be read**, and on the excluded
+  conditions themselves, which are not published.
+* **It is possible that this matters for a prediction for an excluded condition.** The model was
+  not fitted on this condition's measured response, so the prediction is an extrapolation
+  rather than a reconstruction. Whether extrapolation to excluded conditions is systematically
+  worse is **not measured by anything available here**, and no magnitude of effect is claimed.
+* **The benchmark's representativeness is not at issue.** The preprint's reported settings are
+  what they are. The question here is this condition's relationship to them, which is: it is
+  not one of them.
+* **The decoded-magnitude caution does not depend on this.** It already follows from the
+  reference's 25/25 token-versus-residual disagreement and its list-length features, which are
+  measured. Selection bias is recorded as a separate open possibility, not as a second reason.
 
 ## What this does to the Phase 4 training-family consistency analysis
 
@@ -138,20 +188,21 @@ shipped mean-delta vector and this dataset's own measured mean shift correlate a
 |---|---|
 | "training data includes the Nadig & Replogle Perturb-seq K562 CRISPRi family" | **Confirmed** by PP §M.2.1 and §M.1.3. Perturbation-level exclusion does not remove the family |
 | Spearman 0.9752 between the shipped mean-delta vector and the dataset's measured mean shift | **Unaffected.** The mean-shift prior is computed from training observations and is the mechanism the Phase 4 finding identified. It does not depend on MYC being in or out |
-| "the headline figure is carried almost entirely by a vector the model already ships" | **Unaffected, and arguably strengthened.** If the model was not fitted on this perturbation, there is *less* reason to expect perturbation-specific skill and *more* of the agreement is attributable to the shared prior |
+| "the headline figure is carried almost entirely by a vector the model already ships" | **Unaffected.** *(Corrected 2026-12-23: an earlier draft added that the finding was "arguably strengthened", because less of the agreement would be attributable to perturbation-specific skill. That is a causal re-attribution of the Phase 4 agreement, and no evidence here supports it. Phase 4's decomposition is what it measured; the clarification neither adds to it nor subtracts from it.)* |
 | 17/25 against the residual, 20/25 against the control, 4.9% of random draws at or above it | **Unaffected.** These are measurements on committed artifacts |
 | "not independent biological validation" | **Unchanged.** Still true, for the same reason |
 
-**The new information does not promote this analysis to independent biological validation,
-and it is not presented as doing so.** What it does is narrow *why* the analysis is not
-independent: previously the objection was "the perturbation may itself be in training"; now
-the objection is "the cell line, assay, preprocessing, mean-shift prior and decoder are all
-from the training family, and the comparator is the model's own shipped vector." The second
-objection is the one Phase 4 actually made.
+**The new information does not promote this analysis to independent biological validation, and
+it is not presented as doing so. The Phase 4 classification as a training-family consistency
+check is preserved exactly.** What the clarification does is remove one *candidate* objection —
+"the perturbation may itself be in training" — while leaving intact the objection Phase 4
+actually made: the cell line, assay, preprocessing, mean-shift prior and decoder are all from
+the training family, and the comparator is the model's own shipped vector. **It adds no new
+explanation of the measured agreement, and this phase attributes none.**
 
-**No claim of demonstrated zero-shot generalization is made.** CLAR establishes exclusion
-from two partitions, not absence from the model's experience, and the published zero-shot
-regimes are defined by deliberate withholding, which this is not.
+**No claim of demonstrated zero-shot generalization is made.** CLAR establishes exclusion from
+two partitions, not absence from the model's experience, and the published zero-shot regimes
+are defined by deliberate withholding, which this is not.
 
 ## Status after this phase
 
@@ -159,9 +210,9 @@ regimes are defined by deliberate withholding, which this is not.
 |---|---|---|
 | Is MYC/K562 in the K562 training partition? | unknown | **No** (CLAR) |
 | Is it in the held-out perturbation split? | unknown | **No** (CLAR) |
-| Why was it excluded, and at what effect size? | unknown | **Still unknown.** Mechanism published, values and per-screen regime not readable |
+| Why was it excluded, and at what effect size? | unknown | **Still unknown.** Condition-level mechanism published; TR Table M.4 gives this family a Wilcoxon threshold of 3.7, but whether that row is gene-level or condition-level is unestablished, PP Table A.2's regime assignment is unreadable, and no perturbation-level measurement is published |
 | Is the Nadig & Replogle K562 family in training? | yes | **Yes, confirmed** (PUB) |
-| Could MYC be exposed through pretraining, other screens or PPI priors? | unknown | **Still unresolved** |
+| Could MYC be exposed through pretraining, other screens or PPI priors? | unknown | **Still unresolved.** No claim of absence is made |
 | Is there a qualifying independent dataset? | no | **Still no.** Phase 6D.2B remains blocked |
 | Is Phase 4 independent validation? | no | **Still no** |
 | Is zero-shot generalization demonstrated? | not claimed | **Still not claimed, and not demonstrable from this** |

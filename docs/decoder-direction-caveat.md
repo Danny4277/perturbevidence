@@ -91,7 +91,9 @@ revision and decoder checksums. It writes
 
 **Most likely explanation (the v0.1.3 hypothesis; see the 2026-12-15 results below):**
 
-- The 0/25 disagreement is most likely a consequence of decoding a truncated 25-gene list,
+- The **0/25 sign agreement** — that is, **25 disagreements out of 25**
+  *(wording corrected 2026-12-23: this read "the 0/25 disagreement", which inverts the sense;
+  `sign_agreement_notebook_encoding` is 0)* — is most likely a consequence of decoding a truncated 25-gene list,
   far shorter than the average list lengths in the decoder's stored training-feature
   statistics. Those statistics cannot show how often lists this short occurred in
   training.
@@ -215,12 +217,12 @@ biologically right.
   against the primary sources in [phase6d2c/](phase6d2c/README.md):
   - **The truncation explanation is supported.** The decoder is intended for completed
     generations and was trained on full-length outputs, typically hundreds to more than 1,000
-    genes per direction, so a 25-entry list sits far outside the list-length features it was
-    fitted on. The preprint independently describes the reconstruction head as emitting an
-    **unconstrained** raw residual shift, so nothing in the architecture prevents a decoded
+    genes per direction — an order of magnitude matching the decoder's own stored BatchNorm
+    running means of 1,022 and 625 — so a 25-entry list sits well below the list-length features
+    it was fitted on. The preprint independently describes the reconstruction head as emitting
+    an **unconstrained** raw residual shift, so nothing in the architecture prevents a decoded
     sign from contradicting its token. The hypothesis recorded on 2026-12-14 and 2026-12-15 was
-    right, and stays a hypothesis: no experiment has varied the list-length features against
-    the released weights under controlled conditions.
+    right.
   - **The withdrawal of the "direction-encoding issue" is confirmed.** The released decoders
     were trained with binary 1/0 directional features and zero-based ranks, matching the model
     card implementation — which is the encoding this project has always used. The preprint and
@@ -230,5 +232,19 @@ biologically right.
     list's bottom quarter come from a *completed* generation, whose list lengths are exactly what
     the decoder was fitted on, so truncation cannot account for them. Next step 2 below is
     answered for truncated lists and **unanswered** for the lower half of a full-length list.
-  - **Released practice is sampling at temperature 0.7.** Every run on this page is greedy.
+  - **Released practice is sampling at temperature 0.7**, recommended and defaulted to in the
+    released example and reported by the preprint for evaluation. The runs analysed on this page
+    are greedy, **except** the sampled run in the comparison table above, which used
+    `do_sample=true` and `temperature: 0.7` under a 50-token budget.
+    *(Corrected 2026-12-23: the first version of this note said "Every run on this page is
+    greedy", which contradicts this page's own Sampled-run column.)*
+  - **The list-length sensitivity was measured here, not supplied by the clarification.**
+    `scripts/investigate_decoder.py` experiment 4, committed since v0.1.3, holds the 25 genes,
+    their ranks and their baselines fixed and varies only `n_up` and `n_down`: agreement moves
+    0/25 → 1/25 → 9/25 → 25/25 as the pair rises from (16, 9) to (124, 76). The clarification
+    explains *why* those values are unfavourable; the sensitivity itself was already on record.
+  - **Natural termination does not place a generation's list lengths inside a validated training
+    distribution.** The full-length run's (256, 256) sits at z ≈ −1.29 and −0.85 against the
+    decoder's stored BatchNorm running means (1,022 up, 625 down), and those means bound a centre,
+    not a support. No validated range is published.
   - No decoded value, prediction or committed artifact was changed.

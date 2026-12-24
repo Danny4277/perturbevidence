@@ -49,12 +49,45 @@ test suite.
 | **Gene-index alignment** | `idx = [gene_index[r["gene"]] for r in rows]` against the committed gene order — `scripts/phase3_lib.py:367` | `idx = gene_to_idx[g]` | — | **Yes** |
 | **Repeated genes** | every occurrence decoded as its own row, each at its own within-direction rank; the "notebook vector" policy records that a per-gene vector keeps the last write | `residual_vec[idxs] = deltas...` — last write wins for a repeated index | not discussed | **Yes** |
 | **Decoder mode** | eval mode, so "BatchNorm uses stored statistics, each row is decoded independently and row order cannot change a value" — `scripts/phase3_lib.py:364-365` | `with torch.no_grad()` | "applies 1D Batch Normalization" | consistent |
-| **Arithmetic reproduction** | committed decoder output reproduced on CPU under `np.allclose` (Phase 3) | — | — | unchanged |
+| **Arithmetic reproduction** | both committed T4 runs' `predicted_expr.npy` reproduced on CPU **within `np.allclose` tolerance (rtol 1e-5, atol 1e-4)**, by `scripts/investigate_decoder.py`; recorded in `provenance.json` and `benchmarks/decoder_investigation/k562_myc_cell0.json`. **Numerical reproduction within tolerance, not bit-exact equality** | — | — | unchanged |
 
 **Verdict: the two clarified encoding choices are confirmed in this project's
 implementation.** The binary 1/0 feature and the zero-based rank are exactly what the code
 does, and were so before the clarification — Phase 6D.2A already recorded that "this
 project's decoded values were produced with the model card's encoding."
+
+### Independent evidence from the released weights themselves
+
+**This project had already read evidence for the 1/0 encoding out of the shipped decoder, and
+did not recognise it as such.** `benchmarks/decoder_investigation/k562_myc_cell0.json` records
+the first BatchNorm layer's running statistics, which are the decoder's own stored summary of
+the features it was fitted on:
+
+| Feature | Running mean | Running sd |
+|---|---|---|
+| `is_up` | **0.6205** | 0.4853 |
+| `rank_within_direction` | 489.3171 | 440.7719 |
+| `n_up` | **1021.941** | 594.3119 |
+| `n_down` | **624.7439** | 433.5405 |
+| `baseline_expression` | 0.7734 | 0.9064 |
+
+Two things follow, from the released weights and nothing else:
+
+* **The `is_up` running mean is 0.6205, which lies inside [0, 1].** A ±1 encoding at the same
+  up-share would give a running mean near +0.241. The stored statistic is consistent with a
+  **1/0** feature and not with ±1 — **first-party numerical evidence, independent of the
+  clarification and of the model card's prose**, for exactly the point clarification B makes.
+  The same file records that the up share implied by the stored list-length means (0.6206)
+  matches the `is_up` mean to four decimals, which is what a 1/0 flag would produce.
+* **The stored list-length means are 1,022 up and 625 down**, which is the same order of
+  magnitude as the "hundreds to more than 1,000 genes per direction" of clarification D. The
+  clarification and the shipped BatchNorm statistics agree.
+
+**Limitation, already recorded in the script and preserved here:** "Means and variances do not
+give the training range or how often short lists occurred." These statistics bound the
+*centre* of the training feature distribution, not its support. **No statement in this phase
+treats a list length as inside or outside a *validated* training distribution** — there is no
+published or verifiable range to be inside of.
 
 ### What this verification does *not* establish
 
@@ -72,82 +105,207 @@ project's decoded values were produced with the model card's encoding."
   the behaviour of BatchNorm statistics under inputs far from the training distribution; and
   rank-depth reliability, below.
 
-## Part 2 — The five artifacts, kept distinct
+## Part 2 — The committed generation inventory
 
-Section 6 of this phase requires these to be separated. They are five different things and
-the repository has conflated none of them, but prose elsewhere has occasionally blurred the
-first and the fifth.
+Section 6 of this phase requires these to be separated. **Correction, 2026-12-23:** an earlier
+draft of this document, and the dated notes it added to `docs/limitations.md` and
+`docs/decoder-direction-caveat.md`, stated that every prediction this project holds was
+generated greedily. **That was wrong.** A committed sampled run exists, at temperature 0.7,
+and the statement is corrected below and in those notes.
 
 | # | Artifact | Device / decoding | Budget | Tokens | Termination | Entries |
 |---|---|---|---|---|---|---|
-| 1 | **T4 greedy reference** — `benchmarks/gpu_reference/greedy/` — *the production reference* | Tesla T4, `do_sample=False`, torch 2.14.1+cu130, transformers 5.24.0 | `max_new_tokens=50` | not recorded | **not recorded** | 25 signed (13 `+`, 12 `−`) |
-| 2 | **T4 sampled run** — `benchmarks/gpu_reference/sampled/` | Tesla T4, `do_sample=True`, **temperature 0.7**, **no seed recorded** | `max_new_tokens=50` | not recorded | not recorded | 25 signed; shares 11 of 25 genes with (1), including the first three, with no sign conflicts |
+| 1 | **T4 greedy run** — `benchmarks/gpu_reference/greedy/` — *the production reference* | Tesla T4, `do_sample=false`, `temperature: null`, torch 2.14.1+cu130, transformers 5.24.0 | `max_new_tokens=50` | not recorded | **not recorded** | 25 signed (13 `+`, 12 `−`) |
+| 2 | **T4 sampled run** — `benchmarks/gpu_reference/sampled/` — **a committed prediction artifact, not a reference** | Tesla T4, **`do_sample=true`, `temperature: 0.7`**, same library versions | `max_new_tokens=50` | not recorded | **not recorded** | 25 signed (13 `+`, 12 `−`), strictly alternating |
 | 3 | **M4 Pro short greedy** — `benchmarks/phase3/baseline50_mps/` | Apple M4 Pro, MPS, bfloat16, no quantization, torch 2.15.0, revision `6212145e…` | `max_new_tokens=50` | 50 | **`token_budget`** (`hit_budget: true`) | 25 signed (13 `+`, 12 `−`), strictly alternating |
-| 4 | **M4 Pro completed greedy** — `benchmarks/phase3/long8192_mps/`, reproduced byte-identically by `long_repeat_mps` | same | `max_new_tokens=8192` | 1,026 | **`eos`** (`hit_budget: false`) | 512 signed (256 `+`, 256 `−`), 507 distinct, strictly alternating |
+| 4 | **M4 Pro completed greedy** — `benchmarks/phase3/long8192_mps/`, repeated by `long_repeat_mps` | same | `max_new_tokens=8192` | 1,026 | **`eos`** (`hit_budget: false`) | 512 signed (256 `+`, 256 `−`), 507 distinct, strictly alternating |
 | 5 | **The first 25 entries of (4)** | an extraction from (4), not a run | — | — | — | 25 signed |
 
-All of (3), (4) and (5) come from the **same prompt**, sha256
-`f8285f27be81ce75379e6b1747b8e861861ff15feb24eabfee9ffd30da47c512`, 4,484 prompt tokens, same
-cell (`k562`, index 0, `GGGACCTGTCATGGCC-1`), same pinned revision.
+### The sampled run is a real artifact, and it is not the proposed study
+
+Artifact (2) carries its own `generated_text.txt`, `predicted_lfc.npy`, `predicted_expr.npy`,
+`control_expr.npy` and `run_info.json`, all checksummed in `provenance.json`, and its decoded
+expression reproduces within `np.allclose` tolerance exactly as the greedy run's does. Its
+provenance entry records `status: run_to_run_comparison` and `cli_reports_allowed: false`, and
+notes that `scripts/research_report.py --run-dir` refuses it. It shares 11 of 25 genes with the
+greedy run, including the first three, with no sign conflicts, and **no seed was recorded**, so
+it cannot be regenerated.
+
+**So this project does hold a prediction generated at the released temperature.** What it does
+not hold is anything resembling the study proposed in
+[generation-experiment-protocol.md](generation-experiment-protocol.md). The differences are
+not incidental:
+
+| | The committed sampled run | The proposed study |
+|---|---|---|
+| Runs | **one** | one greedy, one greedy repeat, ten sampled |
+| Seed | **not recorded; not regenerable** | pre-registered 0–9, set and recorded |
+| Budget | 50 tokens — **truncated** | 8,192, the released maximum |
+| Termination | **not recorded** | recorded per run, with a precedence rule |
+| Raw token ids | **not saved** | saved before any parsing |
+| Device | T4, versions differing from every other artifact | one environment throughout |
+| Purpose | run-to-run comparison | characterising generation behaviour across seeds |
+
+A single unseeded 50-token sampled run supports the observation already in
+`docs/limitations.md` — that two runs for the same cell share 11 of 25 genes — and supports
+nothing about cross-seed stability, termination behaviour or completed-generation structure.
+
+### Termination of the two T4 runs
+
+**Not recorded, and not inferred here.** Each is a 25-entry prediction generated under a
+50-token budget, with the termination reason unrecorded. `run_info.json` carries no
+termination field for either; the fields `provenance.json` lists as `not_recorded` include
+"finish reason (end of turn vs token budget)", along with the seed, the prompt text and its
+hash, the dtype, the raw token ids, the duration and the memory use.
+
+`provenance.json` does record a reasoned guess — "Probably the token budget; not recorded",
+on the ground that all four saved outputs stop at exactly 25 signed genes, which is consistent
+with a 50-token budget at two tokens per entry — and explicitly says "the tokenization was not
+checked here and the finish reason was not saved, so an end-of-turn stop cannot be ruled out."
+**That record is preserved as written and is not repeated here as a finding.** This phase
+describes the termination as unrecorded, and nothing in it rests on which it was.
 
 ### The distinctions that must be preserved, re-verified
 
-* **A generation budget is not proof of the termination reason.** (3) and (4) make this
-  concrete from the same model and prompt: at a budget of 50 the run ends on
-  `token_budget`; at a budget of 8,192 it ends on `eos` at 1,026 tokens. The budget
-  determined which happened.
-* **The T4 reference's termination reason was not recorded.** Confirmed again: its
-  `run_info.json` carries `max_new_tokens: 50`, `do_sample: False`, and no termination field.
-  Whether it stopped on the budget or on an end-of-turn token is **unknown**, and a 50-token
-  budget with 25 complete entries is consistent with either.
-* **The 4.9% figure is a length comparison.** 25 of 512 entries = 4.88%. It compares sizes.
-  It is not a claim that (1) is a prefix of (4).
-* **The T4 reference is not the literal prefix of the M4 Pro run.** Against (5) it shows
-  **22 of 25 gene overlap** and **12 of 25 positional signed agreement**. The two direction
+* **A generation budget is not proof of the termination reason.** Artifacts (3) and (4) make
+  this concrete from the same model, prompt and device: at a budget of 50 the run ends on
+  `token_budget`; at a budget of 8,192 it ends on `eos` at 1,026 tokens.
+* **The termination reason of neither T4 run was recorded.** See above.
+* **The 4.9% figure is a length ratio and nothing more.** 25 of 512 entries = 4.88%. It
+  compares the *size* of a 25-entry T4 prediction with the *size* of a 512-entry M4 Pro
+  generation. **It does not mean the T4 prediction is the first 4.9% of that generation**, and
+  wording to that effect is corrected in `docs/limitations.md` with a dated note.
+* **The T4 reference is not the prefix of the M4 Pro run.** Against artifact (5) it shows
+  **22 of 25 gene overlap** and **12 of 25 positional signed agreement**, and the two direction
   lists differ in membership. Cause not established.
-* **But (3) *is* the literal prefix of (4).** The committed comparison records
+* **Artifact (3) *is* the literal prefix of artifact (4).** The committed comparison records
   `baseline50_mps_vs_long8192_mps_first_25` as `identical: true` **and**
-  `token_ids_identical: true`, asserted by `tests/test_phase3_artifacts.py:262-263`. So the
-  prefix relationship holds **within one device and decoding setting** and fails **across
-  devices** — which is the cleanest statement of what the T4/M4 Pro divergence is.
-* **The controlled prefix comparison uses identical signed entries from one generation.**
-  The 0/25 versus 25/25 result is (5) decoded twice: once alone, once in place within (4).
+  `token_ids_identical: true`, asserted by `tests/test_phase3_artifacts.py:262-263`. The prefix
+  relationship holds **within one device and decoding setting** and fails **across devices** —
+  which is the cleanest available statement of the T4/M4 Pro divergence.
+* **The controlled prefix comparison uses identical signed entries from one generation.** The
+  0/25-versus-25/25 result is artifact (5) decoded twice: once alone, once in place within (4).
   Same entries, same genes, same order.
-* **Each retained gene keeps its within-direction rank in that controlled comparison**, and
-  **only the positive and negative list-length features change** — from `N_up = 13,
-  N_down = 12` when the 25 entries are decoded alone, to `N_up = 256, N_down = 256` when they
-  are decoded within the completed generation. That is the whole difference in the decoder's
-  input.
+* **Each retained gene keeps its within-direction rank in that comparison**, and **only the
+  positive and negative list-length features change** — from `n_up = 13, n_down = 12` decoding
+  the 25 entries alone, to `n_up = 256, n_down = 256` decoding them within the completed
+  generation. That is the whole difference in the decoder's input.
 
-## Part 3 — Implications of the observed behaviour
+### Five kinds of reproducibility, which are not the same thing
 
-| Observation | Class | What it means now |
+The review found these conflated in an earlier draft, which described the T4 reference as
+"reproduced byte-for-byte". **It was not.** Each row below is a different claim with different
+evidence.
+
+| Kind | What is actually established | Evidence |
 |---|---|---|
-| **0/25 isolated-prefix agreement** | OBS | Decoding 25 entries alone inverts **every** sign against the decoded residual. With CLAR E and PP §M.1.3's unconstrained output, the likely cause is identified: `N_up`/`N_down` of 13/12 sit far below the hundreds-to->1,000 per direction the decoder was fitted on (CLAR D), and BatchNorm plus an unconstrained linear head can move the output across zero |
-| **25/25 in-context agreement** | OBS | The same entries, at the same within-direction ranks, with list lengths of 256/256, agree perfectly. This is the controlled evidence that the list-length features — not the genes, not the ranks — carry the inversion |
-| **273/512 full-generation agreement** | OBS | Even a completed generation agrees on only 53% of signs overall. **The truncation explanation does not account for this**, because these features are in distribution |
-| **0/64 in each direction list's bottom quarter** | OBS | Agreement collapses to zero at the deepest ranks of a *completed* generation: 59/64 and 64/64 in the top quarter, 12/64 and 19/64 in the third, 0/64 and 0/64 in the fourth. **Unexplained by anything in this phase** |
-| **Five repeated genes** | OBS | In 512 entries, each repeat keeps the first occurrence's sign, and the same gene decodes to different values at its two ranks (`−WDR43`: −0.5876 at rank 1, +0.0053 at rank 152, the second disagreeing with its token). CLAR F offers a rationale for *why* greedy decoding is not recommended; it does not make the repeats harmless |
-| **The trailing sign before EOS** | OBS | The text ends `... -MARS2 +` then EOS: one dangling sign with no gene, dropped by the released parser without comment, as the frozen protocol §206 records |
-| **No hard decoder sign constraint** | PUB + CLAR | PP §M.1.3's "unconstrained raw residual shift" confirms the architecture permits a decoded residual whose sign contradicts its token. The non-negative exponential bounding constrains **expression**, not the residual's sign |
+| **1. Committed artifact integrity** | Every committed file still hashes to its recorded sha256 | `provenance.json`, re-verified this phase |
+| **2. Numerical decoder reproduction within tolerance** | Rebuilding the decoder on CPU from the pinned weights reproduces **both** T4 runs' `predicted_expr.npy` under `np.allclose`, rtol 1e-5, **atol 1e-4** — close, **not bit-exact** | `scripts/investigate_decoder.py`; `matches_committed_predicted_expr_within_tolerance: true` for both runs |
+| **3. Synthetic comparison-example reproducibility** | The eleven Phase 6C examples regenerate identically from the current code | `scripts/phase6c_examples.py --check` |
+| **4. Within-environment generation repeatability** | Two greedy M4 Pro runs at the same budget produced **identical token ids** | `reproduction_comparison.json`; `long8192_mps` and `long_repeat_mps` share a `token_ids.json` sha256 |
+| **5. Cross-device reproducibility** | **Not established, and the evidence is against it.** The T4 reference and the M4 Pro prefix differ in 3 of 25 genes and 13 of 25 positional signs | the committed comparison |
 
-### Short-prefix disagreement versus deep-rank disagreement — these are two problems
+**No T4 generation has ever been reproduced at all** — not bit-exactly and not approximately.
+Row 2 reproduces the *decoder arithmetic* applied to the T4 run's committed tokens; it does not
+re-run CellGemma, and the T4 tokens themselves have never been regenerated on any device.
 
-**Likely explained (HYP, well supported).** The 0/25 isolated-prefix result. The mechanism is
-named by CLAR E, is consistent with PP §M.1.3's unconstrained output and CLAR D's training
-distribution, and is demonstrated by this project's own controlled comparison in which the
-list-length features are the only thing that changes. It also predicts the right direction:
-decoding a 25-entry list is an out-of-distribution query. **This phase treats it as the
-leading explanation, not as established** — no experiment has varied `N_up`/`N_down` while
-holding the released weights' training distribution fixed, and the committed factorial probe
-over list length, composition, rank and baseline is exploratory.
+## Part 3 — What the prior experiments already established
 
-**Unexplained.** The 273/512 and 0/64 results. Those come from a **completed** generation
-whose list lengths are exactly what the decoder was trained on, so truncation cannot be the
-cause. Whether the deep-rank collapse reflects the asymmetric loss (α = 50 penalising
-magnitude overprediction, PP §M.1.3), the vanishing magnitudes expected at depth, a rank
-feature extrapolating beyond its fitted range, or something else, **is not established by any
-source available to this phase**. It is the most important open decoder question.
+**Correction, 2026-12-23.** An earlier draft of this document said that "no experiment has
+varied `N_up`/`N_down` while holding the released weights' training distribution fixed."
+**That was wrong.** `scripts/investigate_decoder.py` performed exactly that experiment, and its
+results have been committed since v0.1.3 in
+`benchmarks/decoder_investigation/k562_myc_cell0.json`. The experimentally observed sensitivity
+and the maintainer's explanation for it are separated below.
+
+### Experimentally observed: the list-length features control the sign
+
+Experiment 4 of that script takes **the greedy run's own 25 genes, at their own
+within-direction ranks, with their own baselines**, and changes **only** `n_up` and `n_down`:
+
+| `n_up` | `n_down` | Sign agreement, greedy run | Sign agreement, sampled run |
+|---|---|---|---|
+| 16 | 9 | 0/25 | 0/25 |
+| 31 | 19 | 1/25 | 0/25 |
+| 62 | 38 | 9/25 | 8/25 |
+| **124** | **76** | **25/25** | **25/25** |
+| 248 | 152 | 25/25 | 25/25 |
+| 496 | 304 | 25/25 | 25/25 |
+| 992 | 608 | 25/25 | 25/25 |
+| 1,984 | 1,216 | 25/25 | 25/25 |
+
+**This is a measurement, not a hypothesis.** Sign agreement for a fixed set of genes at fixed
+ranks moves from 0/25 to 25/25 as the two list-length features are raised, with the transition
+between (62, 38) and (124, 76). The same pattern holds for both T4 runs.
+
+**The limitations the script itself records, preserved:**
+
+* **Length and composition were varied together.** The sweep holds the up share fixed at 0.62
+  — the share implied by the stored BatchNorm means — "so the effect of total length is not
+  separated from that of composition."
+* **The sweep never tested the share the real completed generation has.** Artifact (4) is
+  (256, 256), a **0.50** up share. The sweep's nearest rows are (248, 152) and (124, 76), both
+  at 0.62. **No committed experiment has decoded these genes at (256, 256).**
+* Experiment 5 shows the same collapse on long *synthetic* lists: at 0.75 and 0.95 of the way
+  down each direction list, the share of decoded residuals matching the flag's sign is 0.00 at
+  every list length tested. **The deep-rank collapse is therefore reproducible synthetically
+  and is not peculiar to the real generation.**
+
+### Supplied by the maintainer: why
+
+The clarification supplies the *explanation*, not the observation: the decoder has no hard
+sign constraint, was trained on completed generations, and decoding a short truncated prefix
+places the list-length features far outside their training distribution. The published
+architecture is consistent with it — PP §M.1.3 describes an "unconstrained raw residual shift
+δ̃res,g = MLP(BatchNorm([fg, xbase,g]))", with the non-negative exponential bounding applied to
+**expression**, not to the residual's sign.
+
+**The division of credit matters.** The sensitivity was measured here in v0.1.3. What the
+clarification adds is that the released weights were fitted on completed, full-length
+generations, which makes "out of training distribution" the explanation for the measured
+sensitivity rather than one candidate among several.
+
+### Three behaviours, kept apart
+
+| Behaviour | Status | Detail |
+|---|---|---|
+| **Short-prefix behaviour** | **Measured, and explained** | 25 entries decoded alone give **0/25 agreement** — that is, **25/25 disagreement**. The committed sweep shows this is driven by the list-length features; the clarification explains why those values are unfavourable |
+| **Completed-generation behaviour** | **Measured; partly unexplained** | The same 25 entries, in place within artifact (4), agree **25/25**. Across the whole 512-entry generation, agreement is **273/512** |
+| **Deep-rank disagreement** | **Measured; unexplained** | By quartile of each direction list: up **59/64, 56/64, 12/64, 0/64**; down **64/64, 63/64, 19/64, 0/64**. Independently recomputed from the committed occurrence table this phase |
+
+### Natural termination does not place a generation inside a validated training distribution
+
+**Correction, 2026-12-23.** An earlier draft said the completed generation's "list lengths are
+exactly what the decoder was trained on" and were "in distribution", and used that to argue
+that truncation cannot explain the 273/512 and 0/64 results. **The premise was unsupported.**
+
+Measured against the decoder's own stored BatchNorm running statistics:
+
+| Quantity | Completed generation (4) | Stored running mean | z |
+|---|---|---|---|
+| `n_up` | 256 | 1,021.94 (sd 594.31) | **−1.29** |
+| `n_down` | 256 | 624.74 (sd 433.54) | **−0.85** |
+| deepest rank | 255 | 489.32 (sd 440.77) | −0.53 |
+
+So the completed generation's list lengths are **below** both stored means, and the training
+mean within-direction rank (489) **exceeds the entire length of either of its direction lists
+(256)**. Its "bottom quarter" is not deep by the decoder's training standards at all.
+
+Three consequences:
+
+1. **Terminating on EOS says only that the model stopped on its own.** It is not evidence
+   about where the resulting list lengths sit relative to the decoder's training data, and
+   this phase makes no such claim anywhere.
+2. **The running statistics bound a centre, not a support.** Even these z-scores do not
+   establish that (256, 256) is inside or outside a *validated* range, because no range is
+   published or recoverable. The script's own caveat applies: means and variances "do not give
+   the training range or how often short lists occurred."
+3. **The conclusion still holds, on narrower grounds.** The deep-rank collapse remains
+   unexplained — not because (256, 256) is comfortably in distribution, but because the
+   committed sweep shows that at list lengths of this order the same genes reach 25/25
+   agreement at the top of the list, while the real generation's deepest quartiles reach
+   **0/64**. Rank depth, not list length, is what varies there. **Why is not established by any
+   source read in this phase.**
 
 ## Part 4 — Is the current reference still appropriate?
 
@@ -155,70 +313,77 @@ For each use: verdict, rationale, required safeguards. **No prediction is replac
 regenerated or activated by this phase.**
 
 ### A. Historical reproducibility — **Yes, appropriate**
-It is a checksummed artifact with a recorded model id, revision, library versions and device,
-reproduced byte-for-byte by the eleven Phase 6C examples' machinery and by this project's
-`np.allclose` decoder reproduction. Nothing in this phase weakens it.
-**Safeguards:** keep the recorded gap explicit — the termination reason was never recorded,
-and library versions differ from the M4 Pro runs.
+Every committed file still matches its recorded sha256 (reproducibility kind 1), and the
+decoder arithmetic over its tokens reproduces within `np.allclose` tolerance (kind 2). The run
+records its model id, device and library versions.
+**Safeguards:** state the three recorded gaps — the termination reason, the seed and the
+prompt hash were never saved for either T4 run — and **do not describe the reference as
+reproduced**. It has never been regenerated on any device (kind 5), and the decoder check is
+numerical agreement within tolerance, not bit-exact equality.
 
 ### B. Engineering demonstration — **Yes, appropriate**
 It exercises the whole path: load, verify checksums, parse signed tokens, rank, retrieve,
 prompt, validate, render, export. The clarifications change none of that.
 **Safeguards:** none beyond those in place.
 
-### C. Literature retrieval demonstration — **Yes, with the existing caveat**
-Retrieval uses the first 8 genes of each sign, which fall in the top quarter of the
-completed generation's direction lists — where token/residual agreement is highest (59/64 and
-64/64). The retrieval demonstration therefore rests on the part of the output that behaves
-best.
-**Safeguards:** keep stating that token order carries no magnitudes and that rank is not a
-strength claim; do not let the queries imply the genes are validated targets.
+### C. Literature retrieval demonstration — **Yes, with the existing caveats**
+Retrieval uses the first 8 genes of each sign — 16 genes in all.
 
-### D. Biological interpretation — **No, and now for a third reason**
-Already blocked by the residual-versus-control distinction and by the absence of independent
-validation. This phase adds that **the model was not fitted on this condition** (CLAR, §2 of
-[training-and-validation-implications.md](training-and-validation-implications.md)) and that
-the condition was excluded by a filter whose purpose is to remove insufficiently responsive
-conditions. The prediction is an extrapolation for a condition the training pipeline judged
-unsuitable for training.
-**Safeguards:** the existing prohibition stands unchanged. No biological claim, no
-directional agreement claim, no validation claim.
+**Independently checked against the completed M4 Pro occurrence table this phase:** all 16
+appear in artifact (4) with the same sign, and **15 of the 16 first occurrences fall inside the
+first quartile of their direction list** (zero-based rank < 64, both lists being 256 long).
+The exception is **`−RRP1B`, at overall position 164 and zero-based negative rank 81**, which
+is in the **second** quartile. (`+GYPB` and `−WDR43` also occur a second time, at ranks 33 and
+152; the second `−WDR43` occurrence is likewise outside the first quartile.)
+
+**Correction, 2026-12-23: this says nothing about the reliability of the T4 reference, and an
+earlier draft wrongly implied that it did.** The quartile agreement figures are properties of
+artifact (4) — a *different run, on a different device*, which shares only 22 of 25 genes and
+12 of 25 positional signs with the reference. Where the reference's genes happen to land in
+another run's ranking is a statement about that other run. The reference's own decoded
+residuals disagree with its tokens **25 out of 25** times, and no quartile analysis changes
+that.
+
+**Safeguards:** keep stating that token order carries no magnitudes and that rank is not a
+strength claim; do not let the queries imply the genes are validated targets; and do not cite
+artifact (4)'s quartile figures in support of the reference.
+
+### D. Biological interpretation — **No**
+Already blocked by the residual-versus-control distinction and by the absence of any
+independent validation. This phase adds that the model was not fitted on this condition's
+measured response (see
+[training-and-validation-implications.md](training-and-validation-implications.md)).
+**Safeguards:** the existing prohibition stands unchanged. No biological claim, no directional
+agreement claim, no validation claim.
 
 ### E. Quantitative magnitude claims — **No, and the case is now stronger**
-Decoded values for a 25-entry list are produced with `N_up = 13, N_down = 12`, far outside the
-decoder's fitted range, through an unconstrained head. Every sign in that configuration
-inverts. The application already presents decoded values as experimental with a caveat above
-the chart.
-**Safeguards:** keep decoded values experimental and keep the caveat. **Consider — as a
-proposal only — stating in the caveat that the released decoder is intended for completed
-generations and that a 25-entry list is outside its training distribution.** Recorded as a
-proposal in [recommendations.md](recommendations.md); no production change is made here.
+The reference's 25 decoded residuals disagree with their tokens 25/25, its list-length features
+are the least favourable row of the committed sweep, and the released decoder is intended for
+completed generations. The application already presents decoded values as experimental with a
+caveat above the chart.
+**Safeguards:** keep decoded values experimental and keep the caveat. **As a proposal only**,
+consider stating in the caveat that the released decoder is intended for completed generations;
+recorded in [recommendations.md](recommendations.md). No production change is made here.
 
-### F. A future default prediction — **No. Do not promote it, and do not replace it yet either**
-Three things are now true at once: the reference diverges from the released usage example on
-**both** decoding mode (greedy, where T = 0.7 is published and is the default) and length (50
-tokens, where 8,192 is the released default); a completed generation exists but was produced
-greedily on a different device and is itself a single run with no seed; and Phase 6B's
-standing requirement — **no additional genuine prediction may be activated before its token
-semantics are independently established** — is unaffected by anything in this phase.
-
-The clarifications make the *case for a better reference* clearer without making any
-particular candidate eligible. The completed M4 Pro generation is not a candidate: it is one
-greedy run, on one device, with an unrecorded seed concept (greedy has none), and its own
-deep-rank sign behaviour is unexplained.
-**Safeguards:** any future reference must come from the protocol in
-[generation-experiment-protocol.md](generation-experiment-protocol.md), under its
-pre-registered selection policy, and must still satisfy Phase 6B's activation requirement.
-**Computational consistency would not satisfy it.**
+### F. A future default prediction — **No. Do not promote it, and do not replace it either**
+The reference diverges from released usage on decoding mode and length; the one completed
+generation is a single greedy run on a device whose output has never been reproduced
+elsewhere; and Phase 6B's standing requirement — no additional genuine prediction may be
+activated before its token semantics are independently established — is unaffected by anything
+in this phase.
+**Safeguards:** no run from the proposed protocol may be promoted either. **Reference selection
+has been removed from that protocol entirely** (dated amendment, 2026-12-23): its output is a
+characterisation of generation behaviour, and activation remains a separate decision under
+Phase 6B.
 
 ### Summary
 
 | Use | Verdict |
 |---|---|
-| A. Historical reproducibility | **Appropriate** |
+| A. Historical reproducibility | **Appropriate**, with "reproduced" stated precisely |
 | B. Engineering demonstration | **Appropriate** |
-| C. Literature retrieval demonstration | **Appropriate, with the existing caveats** |
-| D. Biological interpretation | **Not appropriate** — three independent reasons |
+| C. Literature retrieval demonstration | **Appropriate, with the existing caveats** — and not supported by artifact (4)'s quartile figures |
+| D. Biological interpretation | **Not appropriate** |
 | E. Quantitative magnitude claims | **Not appropriate** — the case is stronger than before |
 | F. A future default prediction | **Not appropriate, and no replacement is eligible** |
 

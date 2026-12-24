@@ -8,9 +8,11 @@ explicitly refused. **Nothing in the "proposals" section is implemented by this 
 | # | Change | File | Why |
 |---|---|---|---|
 | 1 | **Eight → eleven comparison examples** | `docs/phase6c/limitations.md` | A verified count error. Eleven JSON examples exist, `docs/phase6c/examples/README.md` says "Eleven", and `scripts/phase6c_examples.py --check` reports 11 |
+| 1a | **"Its first 4.9%" → a length ratio** | `docs/limitations.md` | 25/512 compares sizes. The T4 prediction is **not** the first 4.9% of the M4 Pro generation: they differ in 3 of 25 genes and 13 of 25 positional signs |
+| 1b | **"The 0/25 disagreement" → the 0/25 agreement, i.e. 25/25 disagreement** | `docs/decoder-direction-caveat.md` | An inverted count. `sign_agreement_notebook_encoding: 0` is zero agreement out of 25 |
 | 2 | **Dated reconciliation note** recording that the MYC membership question has been answered by authorized maintainer clarification, and that the published sources still do not state it | `docs/limitations.md` | The repository's current-facing limitations should not leave a resolved question open-ended, and the resolution's provenance must be visible |
-| 3 | **Dated note** recording that the released usage example and the published evaluation setting are **sampling at temperature 0.7**, while this project's reference is greedy | `docs/limitations.md`, `docs/decoder-direction-caveat.md` | The single most under-recorded fact this audit found. The repository recorded "greedy" as a fact but never as a divergence from released practice |
-| 4 | **Dated note** recording that the truncation hypothesis is now supported by an authorized clarification and by the published architecture, and that the deep-rank collapse remains unexplained | `docs/decoder-direction-caveat.md` | Confirms a standing hypothesis without overstating it, and keeps the two problems apart |
+| 3 | **Dated note** recording that the released example recommends and defaults to **sampling at temperature 0.7**, which the preprint also reports for evaluation, while this project's **reference** is greedy — *and* that a committed sampled run at T = 0.7 exists | `docs/limitations.md`, `docs/decoder-direction-caveat.md` | The divergence was under-recorded. **Corrected 2026-12-23:** the first version of this note said every prediction was greedy, which is wrong — `benchmarks/gpu_reference/sampled/` uses `do_sample=true, temperature: 0.7` |
+| 4 | **Dated note** recording that the **measured** list-length sensitivity (committed since v0.1.3) now has a maintainer-supplied explanation, that the published architecture is consistent with it, and that the deep-rank collapse remains unexplained | `docs/decoder-direction-caveat.md` | Keeps the measurement and the explanation apart, and keeps the two problems apart. **Corrected 2026-12-23:** the first version credited the clarification with more than it supplies and implied no such experiment existed |
 | 5 | **Dated forward reference** to this phase from the Phase 6D.2A record | `docs/phase6d2a/README.md` | So a reader of the audit's "still unknown" finds the answer, without the finding being rewritten |
 | 6 | The eight documents in `docs/phase6d2c/` | — | This phase's record |
 
@@ -31,7 +33,9 @@ No prior statement is deleted, reworded or back-dated.
 
 | # | Proposal | Status |
 |---|---|---|
-| P4 | **Execute Phase 6D.3** as designed in [generation-experiment-protocol.md](generation-experiment-protocol.md), stage 1 and stage 2 only, on the Apple M4 Pro, at $0 | **Not authorized.** Requires separate written authorization. See below for whether it is justified |
+| P4 | **Execute Phase 6D.3** as designed in [generation-experiment-protocol.md](generation-experiment-protocol.md), stage 1 and stage 2 only, on the Apple M4 Pro, at $0 | **Not authorized.** Requires separate written authorization, and is blocked on P4a until then |
+| P4a | **Close the two blocking generation-script gaps**: a `--do-sample`/`--temperature` path, and a `--seed` that seeds torch, numpy and `random` and is recorded | **Not authorized. Implementation work**, documented only. Without it the sampled conditions cannot be run |
+| P4b | Close the five non-blocking record-completeness gaps: resolved generation-config readback, a named dangling-sign count, a multi-run manifest covering failed attempts, a serving-context-window check, and a recorded tokenizer revision | **Not authorized. Implementation work**, documented only |
 | P5 | Read the preprint's **Table M.4** and **Table A.2** from the PDF, which the HTML does not render, to establish whether the Nadig & Replogle K562 screen is a filtered or a bypassed screen | **Proposal.** Reading a public PDF; no download of weights or data. Would firm up one limitation in [source-reconciliation.md](source-reconciliation.md) |
 | P6 | Investigate the **deep-rank sign collapse** (273/512, 0/64) as its own question, since the truncation explanation does not cover it | **Proposal only — no design offered.** This phase did not find a source that addresses it, and designing an experiment for it is out of scope |
 
@@ -44,53 +48,77 @@ No prior statement is deleted, reworded or back-dated.
 | R3 | **Beginning Phase 6D.2B** | Still blocked: no qualifying independent dataset exists within the documented search scope |
 | R4 | **Promoting the Phase 4 analysis to independent biological validation** | The training-family overlap is confirmed by the preprint and is untouched by perturbation-level exclusion |
 | R5 | **Claiming demonstrated zero-shot generalization** | Exclusion from two partitions is not absence from the model's experience, and the published zero-shot regimes are defined by deliberate withholding, which this is not |
-| R6 | **Provisioning a GPU or TPU** | The proposed experiment runs in under an hour at $0 on hardware already used. See [compute-feasibility.md](compute-feasibility.md) |
+| R6 | **Provisioning a GPU or TPU** | The proposed experiment is bounded at ≈ 6 hours at $0 on hardware already used, and its endpoints are indifferent to the accelerator. **No GPU speedup is claimed** — the earlier draft's "10–40×" estimate had no measured basis and is withdrawn. See [compute-feasibility.md](compute-feasibility.md) |
+| R8 | **Selecting, promoting or activating any run through the proposed protocol** | Reference selection was removed from the protocol entirely by the dated 2026-12-23 amendment |
 | R7 | **Any outreach** | No contact of any kind. |
 
 ## Is research-only inference justified under a separate authorization?
 
 **Yes, on the merits — and it is a question for the user, not a recommendation to act.**
 
-**The case for it.** Four things now point the same way. The released usage example and the
-published evaluation setting both specify sampling at T = 0.7, while every prediction this
-project holds was generated greedily (PP §M.1.2, IMPL). The decoder is intended for completed
-generations (CLAR C), and the application's reference is a 50-token truncation. The leading
-explanation for the reference's sign inversion is now named and is consistent with the
-published architecture (CLAR D, E; PP §M.1.3), but has never been tested by varying the
-list-length features under controlled conditions. And the single most important open question
-— the deep-rank collapse — cannot be approached at all from one generation.
+**The case for it, corrected 2026-12-23.** The earlier version of this section rested partly on
+two claims that were wrong — that every prediction was greedy, and that the list-length features
+had never been varied under controlled conditions. Both are withdrawn. What remains, and is
+sufficient:
 
-**What makes it tractable.** The cost is **$0** and the runtime is **under an hour** on the
-laptop that produced every existing Phase 3 artifact, in the same environment, so the new runs
-are directly comparable with the old ones. The endpoints, seeds, depths and selection policy
-are fixed in advance, in writing, before any outcome is seen.
+* **No committed run is both sampled and completed.** The released example recommends and
+  defaults to T = 0.7 and the preprint reports T = 0.7 for evaluation; the one committed sampled
+  run is a single unseeded **50-token** T4 run that cannot be regenerated. The two completed
+  generations are **greedy**. The combination the released usage example describes — sampling, to
+  completion — has never been run here.
+* **The decoder is intended for completed generations** (CLAR C), and the application's reference
+  is a 50-token truncation.
+* **The deep-rank collapse cannot be approached from one generation.** It is the most important
+  open decoder question, it is reproducible on synthetic lists, and nothing read in this phase
+  explains it. Characterising it needs several completed generations.
+* **Cross-seed behaviour is entirely unmeasured.** One unseeded sampled run supports no statement
+  about stability of the top eight genes per direction, which is exactly what retrieval uses.
+
+**What makes it tractable.** The cost is **$0**; the runtime is **≈ 43–48 minutes** at the
+measured generation length and **bounded at ≈ 6 hours** if every sampled run reaches the budget,
+on the laptop that produced every existing Phase 3 artifact — in the same environment, so the new
+runs are directly comparable with the old ones. The endpoints, their operational definitions, the
+seeds and the depths are fixed in advance, in writing, before any outcome is seen.
 
 **What it would not do.** It would not validate the decoder, would not produce any biological
-finding, and would not authorize activating any prediction. Stage boundaries 3 and 4 are
-unaffected, and Phase 6B's requirement — that token semantics be independently established
-before any additional genuine prediction is activated — is untouched by any computational
-result.
+finding, and **could not nominate a reference** — reference selection was removed from the
+protocol by a dated pre-execution amendment, so its output is a characterization of generation
+behaviour and nothing else. Stage boundaries 3 and 4 are unaffected, and Phase 6B's requirement
+— that token semantics be independently established before any additional genuine prediction is
+activated — is untouched by any computational result.
 
-**Recommended scope if authorized:** stages 1 and 2 only, on the M4 Pro, exactly as
-specified, with the pre-registered selection policy binding and the default outcome being to
-select nothing.
+**Two blocking implementation gaps.** `scripts/phase3_generate.py` hard-codes `do_sample=False`
+and has no seeding at all, so **the sampled conditions cannot be run or recorded reproducibly
+as the tooling stands.** Closing those gaps is implementation work requiring its own
+authorization; they are documented, not implemented, in
+[generation-experiment-protocol.md](generation-experiment-protocol.md).
+
+**Recommended scope if authorized:** stages 1 and 2 only, on the M4 Pro, exactly as specified,
+with no run eligible for selection or promotion.
 
 ## Blockers
 
 **Scientific.**
 
-1. **The deep-rank sign collapse is unexplained** (273/512 overall, 0/64 in each direction
-   list's bottom quarter, in a *completed* generation whose list lengths are in distribution).
-   No source read this phase addresses it. This is the most consequential open decoder
-   question and it blocks any quantitative use of decoded values.
+1. **The deep-rank sign collapse is unexplained** — 273/512 overall, and 0/64 in each direction
+   list's bottom quarter, independently recomputed this phase. No source read addresses it, and
+   it is reproducible on synthetic lists. **Corrected 2026-12-23:** an earlier draft added
+   "whose list lengths are in distribution", which is unsupported — (256, 256) sits at z ≈ −1.29
+   and −0.85 against the decoder's stored BatchNorm means, and no validated training range is
+   published. The collapse remains the most consequential open decoder question, and it blocks
+   any quantitative use of decoded values.
 2. **No qualifying independent dataset.** Unchanged. Blocks Phase 6D.2B and all of stage 3.
 3. **Table M.4 and Table A.2 could not be read**, so the per-screen QC regime for the
    Nadig & Replogle K562 screen is unknown, and the reason for the MYC exclusion cannot be
    narrowed beyond "effect-size filtering".
 4. **The generative vocabulary's membership, and its relationship to the 18,238-symbol decoder
    order, remain unknown.** Unchanged from Phase 6D.2A.
-5. **The T4 reference's termination reason was never recorded** and cannot be recovered
-   without re-running on T4, which is not proposed.
+5. **Neither T4 run's termination reason was recorded**, along with the seed, the prompt hash,
+   the dtype, the raw token ids, the duration and the memory use. None is recoverable without
+   re-running on T4, which is not proposed. **No termination reason is inferred here.**
+8. **No T4 generation has ever been reproduced on any device** — not bit-exactly and not
+   approximately. The committed `np.allclose` check reproduces the *decoder arithmetic* over the
+   T4 run's tokens, not the generation.
 
 **Engineering.**
 
@@ -99,5 +127,10 @@ select nothing.
 7. **Phase 6B's activation requirement is unsatisfied** and nothing in this phase or the
    proposed experiment would satisfy it.
 
-**Not blockers.** Compute, cost and software are not blockers: the proposed experiment is
-feasible at $0 on existing hardware with a stack that has already run this model.
+7. **The generation script cannot sample or seed** (`do_sample=False` hard-coded; no
+   `manual_seed`), so the proposed sampled conditions are blocked on implementation work that is
+   itself unauthorized.
+
+**Not blockers.** Cost and hardware are not blockers: the proposed experiment is feasible at $0
+on existing hardware with a stack that has already run this model. **Tooling is a blocker** —
+see item 7.

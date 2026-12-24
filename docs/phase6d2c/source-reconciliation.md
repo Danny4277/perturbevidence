@@ -32,11 +32,20 @@ preprint are the same work in two forms; where both state something, the preprin
 ### What this phase could not access
 
 * **Table M.4** (dataset curation and preprocessing parameters, including DEG response
-  selection thresholds) and **Table A.2** (dataset-by-dataset QC rationale) are referenced
-  in the preprint's text but **their contents are not rendered in the full-text HTML** —
-  only their captions are. Two tables render in that page and both are resource tables
-  (cell-line RRIDs and software RRIDs). So the per-dataset filtering regime for the
-  Nadig & Replogle Perturb-seq K562 screen **could not be read**, and nothing here rests on it.
+  selection thresholds) and **Table A.2** (dataset-by-dataset QC rationale) are referenced in
+  the preprint's text but **their contents are not rendered in the full-text HTML** — only
+  their captions are. Two tables render in that page and both are resource tables (cell-line
+  RRIDs and software RRIDs).
+  **Correction, 2026-12-23: this is a limitation of the preprint's HTML, not of the project's
+  knowledge.** Phase 6D.2A read **TR Table M.4** from the technical-report PDF and recorded its
+  Nadig & Replogle row — pseudobulk k = 3, target library depth S = 12,142, DEG selection
+  threshold Wilcoxon ≥ 3.7 — at `docs/phase6d2a/cellgemma-documentation-audit.md:92-94`. An
+  earlier draft of this document said Table M.4 "could not be read" without that qualification,
+  which was misleading. What genuinely remains unreadable is **Table A.2's per-screen QC regime
+  assignment**, so whether the Nadig & Replogle K562 screen is a filtered screen or one that
+  bypasses filtering is still unknown. The reconciliation of the 3.7 figure with PP §M.2.2's
+  3.0–4.2 range, and the distinction between gene-selection and condition-level criteria, is in
+  [training-and-validation-implications.md](training-and-validation-implications.md).
 * The preprint's figures, including Figure A.4 (decoder reconstruction fidelity), were not
   inspected.
 * The technical report PDF was not re-fetched; no claim new to this phase rests on it.
@@ -75,9 +84,11 @@ The six authorized clarifications, each checked against what the public record a
   lines to reduce cross-dataset leakage into Nadig & Replogle Perturb-seq training."
 * **Not published:** no membership list. The preprint names no perturbation as excluded,
   and gives no MYC effect size or per-condition threshold.
-* **Verdict.** The clarification is **consistent with** the published methodology and adds
-  the membership fact the methodology does not carry. It is CLAR, not PUB, and is cited
-  as such everywhere in this phase.
+* **Verdict.** The clarification is **consistent with** the published methodology and adds the
+  membership fact the methodology does not carry. It is CLAR, not PUB, and is cited as such
+  everywhere in this phase. **It supports no reading of MYC's biology**: neither that the
+  response was strong nor that the perturbation was inactive. See
+  [training-and-validation-implications.md](training-and-validation-implications.md) §3.
 
 ### B. The released expression decoders were trained with binary directional features using 1/0 encoding and zero-based ranks, matching the model card implementation
 
@@ -92,10 +103,17 @@ The six authorized clarifications, each checked against what the public record a
   `[is_up, float(rank), float(len(up)), float(len(down))] + task_oh` from
   `for is_up, g_list in ((1.0, up), (0.0, down))` and `for rank, g in enumerate(g_list)` —
   binary 1/0 and zero-based.
-* **Verdict.** **This resolves the documented conflict in favour of the implementation.**
-  The published description (PP §M.1.3, TR) and the released code (MC) disagree; the
-  clarification states that the shipped weights match the code. **Do not attribute this
-  resolution to the preprint — the preprint documents the other encoding.**
+* **OBS — and the shipped weights themselves agree with the code.** The first BatchNorm layer's
+  `is_up` running mean, read out of the released decoder and committed in
+  `benchmarks/decoder_investigation/k562_myc_cell0.json`, is **0.6205** — inside [0, 1], where a
+  ±1 encoding at the same up share would give roughly +0.241. This is **first-party numerical
+  evidence from the weights**, independent of both the clarification and the model card's prose.
+  The project had this figure since v0.1.3 without recognising what it showed.
+* **Verdict.** **This resolves the documented conflict in favour of the implementation.** The
+  published description (PP §M.1.3, TR) and the released code (MC) disagree; the clarification
+  states that the shipped weights match the code, and the weights' own BatchNorm statistic
+  corroborates it. **Do not attribute this resolution to the preprint — the preprint documents
+  the other encoding.**
 
 ### C. The expression decoder is intended for completed generations; the team used a maximum of 8,192 output tokens
 
@@ -108,7 +126,14 @@ The six authorized clarifications, each checked against what the public record a
   figure is a **training** parameter: "dense sequence packing with a maximum context window
   of 16,384 tokens" (§M.1.2, *Training Setup and Hardware Infrastructure*). That is not an
   output budget and must not be quoted as one.
-* **Verdict.** Figure public (IMPL); intent CLAR.
+* **A budget is a maximum, not a required output length.** `max_new_tokens=8192` caps a
+  generation; it does not prescribe how many tokens an output has. This project's own records
+  show the distinction directly: the same model and prompt produced 1,026 tokens under a budget
+  of 8,192, terminating on `eos` with `hit_budget: false`. **No statement here treats 8,192 as
+  an expected or required length.**
+* **Verdict.** The figure is public (IMPL), as an example's default. The intent — that the
+  decoder is *for* completed generations — is CLAR, and so is the team's own use of that
+  maximum.
 
 ### D. The decoder was trained exclusively on full-length outputs, typically containing hundreds to more than 1,000 genes per direction
 
@@ -119,8 +144,17 @@ The six authorized clarifications, each checked against what the public record a
   determined by the number of responsive differential shifts". The preprint gives no typical
   gene count per direction, and the DEG selection thresholds that would bound it are in
   Table M.4, **which could not be read**.
-* **Verdict.** CLAR. The preprint supports "trained on ground-truth full sequences" but does
-  not state the distribution, so the magnitude is cited to CORR only.
+* **OBS — corroborated in order of magnitude by the shipped weights.** The decoder's stored
+  BatchNorm running means for the two list-length features are **1,021.94 (`n_up`)** and
+  **624.74 (`n_down`)**, committed since v0.1.3. These are consistent with "hundreds to more
+  than 1,000 genes per direction". **They bound a centre, not a support:** as
+  `scripts/investigate_decoder.py` itself records, "means and variances do not give the training
+  range or how often short lists occurred." **Nothing in this phase describes any list length
+  as inside or outside a *validated* training range** — no such range is published or
+  recoverable.
+* **Verdict.** CLAR for the distribution as stated; OBS corroborates its order of magnitude. The
+  preprint supports "trained on ground-truth full sequences" but does not state the
+  distribution, so the magnitude is not cited to it.
 
 ### E. The decoder has no hard sign constraint; decoding a short truncated prefix can place the positive and negative list-length features far outside their training distribution, a likely explanation for the observed sign inversions
 
@@ -131,11 +165,17 @@ The six authorized clarifications, each checked against what the public record a
   An unconstrained output and a sign constraint are mutually exclusive, so the absence of a
   sign constraint follows from the published architecture. The preprint makes no statement
   about truncation or out-of-distribution list-length features.
-* **OBS — this project measured the effect.** See
-  [decoder-and-reference-assessment.md](decoder-and-reference-assessment.md).
-* **Verdict.** The *absence of a sign constraint* is PUB-supported. The *truncation
-  explanation* is CLAR, and remains a **hypothesis** for the rank-depth behaviour: it
-  predicts the prefix result, and the deeper-rank disagreement is not accounted for by it.
+* **OBS — this project had already measured the sensitivity, in v0.1.3.**
+  `scripts/investigate_decoder.py` experiment 4 holds the 25 genes, their within-direction ranks
+  and their baselines fixed and varies **only** `n_up` and `n_down`: sign agreement moves 0/25 →
+  1/25 → 9/25 → **25/25** as the pair rises from (16, 9) to (124, 76). **The sensitivity is
+  measured; the clarification supplies the explanation for it.** Details, and the limitations
+  the script records, are in
+  [decoder-and-reference-assessment.md](decoder-and-reference-assessment.md) Part 3.
+* **Verdict.** The *absence of a sign constraint* is PUB-supported. The *list-length
+  sensitivity* is OBS, measured here before the clarification. The *training-distribution
+  explanation* for that sensitivity is CLAR. The **deep-rank disagreement remains unexplained**
+  by all three.
 
 ### F. Sampling with temperature 0.7 is recommended over greedy decoding, because greedy decoding has exhibited repeated genes
 
@@ -146,22 +186,39 @@ The six authorized clarifications, each checked against what the public record a
 * **CLAR — the rationale.** The preprint contains no occurrence of "greedy", no statement
   preferring sampling to greedy decoding, and no statement about repeated genes under greedy
   decoding. The repetition rationale is CLAR only.
-* **Verdict.** **T = 0.7 is published and is the released default.** This project's
-  committed reference was generated **greedily**, which diverges from both. The rationale is
-  CLAR.
+* **Verdict.** **T = 0.7 is published as the evaluation setting (PP) and is both recommended
+  and the default in the released example implementation (MC).** The *rationale* for preferring
+  sampling to greedy decoding — repeated genes under greedy decoding — is **CLAR only**: the
+  preprint contains no occurrence of "greedy" and no statement about repeated genes.
+* **Correction, 2026-12-23, on this project's own inventory.** An earlier draft said every
+  prediction this project holds was generated greedily. **That is wrong.** The committed
+  `benchmarks/gpu_reference/sampled/` run was generated with `do_sample=true` and
+  `temperature: 0.7`. What is true is that **the production *reference* is greedy**, that **both
+  T4 runs used a 50-token budget**, and that **no committed run is both sampled and completed**.
+  See [decoder-and-reference-assessment.md](decoder-and-reference-assessment.md) Part 2.
 
 ## Summary: what is public, what is not
 
-| Clarification | Mechanism / figure in the public record? | Membership / intent / rationale |
+| Clarification | In the public record? | What only the clarification establishes |
 |---|---|---|
-| A — MYC excluded by effect-size filtering | **Yes** — filtering regimes and thresholds, PP §M.2.2; quarantine rule, PP §M.2.3 | **CLAR only** — no membership list is published |
-| B — 1/0 binary, zero-based ranks | **Contradicted** in PP §M.1.3 and TR; **matches** MC's released code | **CLAR** resolves it in favour of the code |
-| C — 8,192 output tokens | **Yes** — MC's `max_new_tokens=8192` (already in `docs/limitations.md`) | "Intended for completed generations" is CLAR |
-| D — trained on full-length outputs | **Partly** — PP §M.1.3 training description | "Exclusively", and hundreds to >1,000 per direction, are CLAR |
-| E — no hard sign constraint | **Yes** — "unconstrained raw residual shift", PP §M.1.3 | The truncation explanation is CLAR, and stays a hypothesis |
-| F — temperature 0.7 over greedy | **Yes, published and default** — PP §M.1.2, MC | The greedy-repetition rationale is CLAR |
+| A — MYC excluded by effect-size filtering | **Mechanism yes** — condition-level regimes and thresholds, PP §M.2.2; quarantine rule, PP §M.2.3; TR Table M.4's Wilcoxon 3.7 for this family | **The membership.** No list is published, and no reading of MYC's biology follows |
+| B — 1/0 binary, zero-based ranks | **Contradicted** in PP §M.1.3 and TR; **matches** MC's released code; the weights' own `is_up` BatchNorm mean of 0.6205 corroborates 1/0 | **Which encoding the released weights were actually trained with** |
+| C — 8,192 output tokens | **Yes** — MC's example default, which is a **maximum, not a required length** | **That the decoder is intended for completed generations**, and that this was the team's own budget |
+| D — trained on full-length outputs | **Partly** — PP §M.1.3; the stored BatchNorm means (1,022 up, 625 down) corroborate the order of magnitude | **"Exclusively", and the stated per-direction distribution** |
+| E — no hard sign constraint | **Yes** — "unconstrained raw residual shift", PP §M.1.3. The list-length sensitivity is **OBS**, measured here in v0.1.3 | **The training-distribution explanation** for that measured sensitivity. Deep-rank behaviour stays unexplained |
+| F — temperature 0.7 over greedy | **Yes** — PP §M.1.2 reports T = 0.7 for evaluation; MC recommends it and defaults to it | **The rationale** for preferring sampling: repeated genes under greedy decoding |
 
 Four of the six are substantially supported by the public record; one (B) is contradicted by
-the published description and confirmed by the released code; one (A) rests on
-correspondence for the fact that matters. No clarification is attributed to the preprint
-beyond what the preprint states.
+the published description and confirmed by the released code and by the weights' own
+statistics; one (A) rests on correspondence for the fact that matters. **No clarification is
+attributed to the preprint beyond what the preprint states.**
+
+**What the maintainer clarification, and only it, establishes:** the actual encoding the
+released decoder weights were trained with; that the decoder is intended for use on completed
+generations; the generation budget the team itself used; and the rationale for preferring
+sampling to greedy decoding. Everything else in the table above is public.
+
+**Kept out of Git, as before:** personal correspondence, names, email addresses, and the
+private inquiry draft at `docs/phase6d2a/maintainer-inquiry-draft.md`, which remains listed at
+`.git/info/exclude:10` and uncommitted. The summary above is unattributed and published with
+permission.
