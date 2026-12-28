@@ -99,9 +99,19 @@ digest each report was made for, its failure record and its cache-serving record
 *view* over the session's own mapping under the same five keys the application has always
 used, so a session's lifetime and isolation are unchanged.
 
-`ReportStore` is a Protocol: `save`, `load`, `list`, `delete`, `clear`, the pointer
-operations, and `invalidate_stale_pointers`. `SessionReportStore` is the only
-implementation. There is no SQLite and no file.
+`ReportStore` is a Protocol, and it declares **every** operation its consumers perform:
+`save`, `load`, `list`, `contains`, `delete`, `clear`, `current_key`, `current`,
+`set_current`, `clear_current`, `invalidate_stale_pointers`. It is deliberately
+record-oriented: a `StoredReport` carries the report, its digest, its serving record and
+its failure record together, and `save` replaces **all** of them at once, so no
+replacement can inherit a previous request's metadata. There is no separate "attach a
+failure" or "forget the serving record" call.
+
+`SessionReportStore` is the only implementation the application ships. A second,
+independent one — `DictReportStore` in `tests/test_report_store.py` — exists to prove the
+declared contract is sufficient: the real controller is driven through it, and it shares no
+code with `SessionReportStore`. There is no SQLite and no file.
+See `review-corrections.md`, finding 3.
 
 ### The interface — `app/streamlit_app.py`
 
@@ -152,7 +162,10 @@ interface → controller.run(request, sink)
               2 terms accepted?       yes
               3 personal key needed?  no (shared)
               4 question length       within the limit
-              5 cache_identity(...)   eligible: a suggested question, approved settings
+              0 validate(request)     mode, question, length, settings, canonical key
+              5 cache_identity(...)   derived here, from this controller's own verified
+                                      selection; eligible for a suggested question with the
+                                      approved settings
               6 hosting.cache.get     HIT
                 store.save(report, digest, serving); store.set_current(LIVE, key)
             ← ResearchResult(kind="cached", report, serving)
@@ -172,17 +185,20 @@ interface → controller.run(request, sink)
               10 hosting.gate.slot()  acquired
               11 cache recheck        still a MISS
                  session allowance charged (hosted only)
-                 forget_serving(key)
                  attempt guard built (shared: charges the budget per attempt)
+                 (nothing already stored under this key is touched yet: a replacement that
+                  never arrives must not relabel the report that is there)
               12 provider built; FailureRecorder wraps it; embedder/index built
                  session.count_generation()          ← only now, after setup succeeded
                  sink.start()                        ← the progress box opens here
               13 run_research(...)                   the existing pipeline, unchanged
               14 count_request() before every attempt, retries included
               15 finally: the personal provider is closed; the slot is released
-              16 store.save(report, digest); store.set_current(mode, key)
+              17 _record_failure: builds the failure record, sets any quota pause
+              16 store.save(report, digest, failure)  ← one record, one write
+                 store.set_current(mode, key)
                  hosting.cache.put(identity, report)  (refused unless clean and complete)
-              17 status == "llm_error"? no
+                 status == "llm_error"? no
             ← ResearchResult(kind="generated", report, requests_sent)
 interface   show_intro = False; the box reads "Report ready: complete"; the tabs render it
 ```
@@ -207,7 +223,8 @@ interface   st.error(message) inside the still-open status box, as before
               — or —
 
               17 the report's status is "llm_error"
-                 store.record_failure(key, FailureRecord(classification, message, limit))
+                 _record_failure builds FailureRecord(classification, message, limit);
+                 the report and that record are stored together in one save
                  personal + auth      → clear_personal_key=True, rerun=True
                  personal + exhausted → the personal pause is recorded, rerun=True
                  shared  + exhausted  → the shared pause is recorded, rerun=True
@@ -239,7 +256,14 @@ them. The order was read off the implementation, not assumed, and
 | 14 | Retry and request accounting | controller: the attempt guard and `count_request` |
 | 15 | Resource cleanup | controller: `finally` closes every opened provider; the slot context releases |
 | 16 | Report storage and presentation | controller stores; the interface renders |
-| 17 | Failure recording and quota pauses | controller `_record_failure`; the interface reruns |
+| 17 | Failure recording and quota pauses | controller `_record_failure` builds the record and sets the pause; step 16 stores both together |
+
+Gate 0, added after independent review, is the request validation the interface used to be
+the only thing performing: a recognized mode, a nonempty trimmed question, the length
+limit, this deployment's retrieval settings and k range, provenance consistent with the
+key actually used, and the canonical request key. The quota pause for the request's
+credential scope is checked after the cache lookup, so an approved cached report stays
+available while that scope is paused. See `review-corrections.md`, finding 4.
 
 Three paths deliberately bypass the terms check, because none of them sends anything: the
 session report lookup (3), the "already generated" toast, and the cached-report offer.

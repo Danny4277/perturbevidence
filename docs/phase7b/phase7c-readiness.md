@@ -4,7 +4,7 @@
 records what a future local-persistence implementation behind `ReportStore` would have to
 satisfy, so that the boundary can be reviewed now rather than discovered later.
 
-`app/report_store.py` defines `ReportStore` as a Protocol — `save`, `load`, `list`,
+`app/report_store.py` defines `ReportStore` as a Protocol — `save`, `load`, `list`, `contains`, `current`,
 `delete`, `clear`, the display-pointer operations and `invalidate_stale_pointers` — with
 `SessionReportStore` as its only implementation. A second implementation would sit beside
 it; the controller and the interface would not change.
@@ -93,3 +93,15 @@ The boundary is deliberately small and the controller depends on no implementati
 it holds a `ReportStore`, calls those methods, and never asks where a record lives. Adding a
 second implementation requires no change to `app/controller.py` and no change to the
 interface beyond whatever opt-in control is added.
+
+
+## What the independent-store test settled
+
+The open question this page used to leave for Phase 7C — whether the declared contract is
+actually sufficient to run the controller — is now answered. `DictReportStore` in
+`tests/test_report_store.py` implements the Protocol and nothing else: it does not subclass
+`SessionReportStore`, does not hold one, and obtains nothing by delegation. The real
+controller is driven through it for generation, provider failure, a cache hit, replacement,
+pointer updates, stale pointer invalidation, deletion and clearing, and each test asserts
+the controller reached only declared methods. A persistent store satisfying these eleven
+methods needs no controller change. See `review-corrections.md`, finding 3.

@@ -49,7 +49,7 @@ asserts each is one the report actually carries:
 |---|---|
 | `created_at` | wall-clock time the report was assembled |
 | `generation.latency_s` | elapsed provider time |
-| `generation.returned_model_version` | each mock provider instance reports its own model id |
+| ~~`generation.returned_model_version`~~ | **withdrawn.** The justification was false: the mock's default is deterministic and both paths return `mock-model`, so the exemption hid any difference in the model a report says answered it. The field is now compared and asserted by value. See `review-corrections.md`, finding 5. |
 
 Nothing else is normalized. A provider-call count alone is never the assertion: every
 comparison also asserts the returned report's status and contents.
@@ -144,3 +144,15 @@ assertion was weakened. Two existing tests
 drove changes in the new code rather than the other way round: `tests/test_personal_key.py`'s
 scrubbing test required the controller to reach `run_research` through its module, and the
 generation record required `PipelineConfig.key_source` to be passed through.
+
+
+## Corrections after independent review
+
+Phase 7B's first draft claimed complete behavioural parity. That claim does **not** hold
+for the cases deliberately corrected after independent review: a credential could reach a
+report's summary and its exports through a typed provider error; a caller-supplied cache
+identity could cross predictions; a failed refresh stripped the earlier report's serving
+record; a successful report inherited a previous failure record; and the controller
+enforced none of the request policy the interface enforced. Each of those behaviours
+changed on purpose, narrowly, and `review-corrections.md` records what changed, why, and
+the behavioural test that holds it. Everything in the tables above is still compatible.

@@ -59,3 +59,18 @@ literature-only mode. No new scientific experiments, inference, decoder executio
 requests, Europe PMC requests, model discovery or downloads. No accelerator execution, no
 billing change, no external correspondence. No new runtime dependency: the refactor needed
 none. Total external expenditure for Phase 7B: $0.
+
+
+## Added after independent review
+
+- **`__contains__` is not part of the contract.** It survives on `SessionReportStore` as a
+  spelling of the declared `contains` for `in`. No consumer uses it, and a future store
+  need not provide it.
+- **The controller's request validation refuses rather than repairs.** An invalid mode,
+  question or settings combination is refused with a message, never silently corrected and
+  never fallen back to the shared provider. The interface cannot produce any of them, so in
+  practice these are programming errors; they are refused so they cannot become quiet ones.
+- **Credential sanitization is a replacement of known values, not a pattern.** A credential
+  this process does not hold cannot be scrubbed from a provider error. That is the
+  deliberate trade: a pattern-based scrubber could corrupt an identifier, a digest or
+  legitimate scientific content.
