@@ -1,0 +1,61 @@
+# Phase 7B — Remaining limitations
+
+**Phase 7B does not deliver persistence, and it does not deliver conversational research.**
+It is an engineering refactor: the orchestration and the report management moved behind two
+modules so that those capabilities become possible to build and review. Nothing a researcher
+can do changed.
+
+## Reports are still lost
+
+A session's reports live in that session's memory. They are lost when:
+
+- the browser session ends, or the visitor opens the application in a new session;
+- the hosting process restarts, redeploys or sleeps;
+- the visitor clicks "Clear generated reports".
+
+A new session recovers nothing from a previous one, by design and by test. The
+process-wide shared report cache survives a session but not a restart, is restricted to the
+predefined suggested questions with the approved settings on the shared key, and is not a
+record of anyone's work.
+
+This is unchanged from before Phase 7B. What changed is that the loss is now contained
+behind one interface rather than spread through the script.
+
+## There is no conversational research
+
+There is one question and one report. No follow-up turn, no conversation history, no
+reference to a previous answer. The prompt is unchanged (`research-report-v2`), and so are
+the retrieval, ranking and validation.
+
+## Carried forward, recorded rather than changed
+
+- **"Clear generated reports" does not clear failure records.** The button empties
+  `reports`, `current`, `report_digest` and `served`, and leaves `failures`. Nothing can
+  show a failure record once the pointer to its report is gone, so this is invisible rather
+  than wrong, but it is an inconsistency in the store's contract. Pinned by
+  `tests/test_report_store.py::test_clearing_keeps_failure_records_as_the_application_always_has`
+  and by the characterization test of the button itself. Phase 7C should resolve it.
+- **`ReportStore.delete` has no interface path.** It exists because a partial delete would
+  be the wrong contract to hand a persistence implementation. It is tested, and unused by
+  the application.
+- **The application's own question-length check is unreachable through the form.** Streamlit
+  clamps the question box to `max_chars` on the server, so the check is a backstop for a
+  request built another way. It is now exercised directly in the controller tests. No change
+  was made.
+- **The interface disables Generate whenever generation is blocked**, so the server-side
+  refusals behind it cannot be reached through a browser. They are reached directly in the
+  controller tests. This is defence in depth, not a defect, but it means the AppTest suite
+  can only assert the widget state for those cases.
+
+## Deferred, and still not authorized
+
+Phase 6D.3A, the CellGemma inference experiments, Phase 6D.2B, and the roadmap's engineering
+items E2, E3, E4A and E7 remain out of scope. Phase 7B implemented E1 only.
+
+## What was deliberately not done
+
+No SQLite or other persistent store. No prompt changes. No researcher accounts. No
+literature-only mode. No new scientific experiments, inference, decoder execution, Gemini
+requests, Europe PMC requests, model discovery or downloads. No accelerator execution, no
+billing change, no external correspondence. No new runtime dependency: the refactor needed
+none. Total external expenditure for Phase 7B: $0.
