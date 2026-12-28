@@ -67,18 +67,33 @@ class StoredReport:
 class ReportStore(Protocol):
     """What the research controller and the interface need from a session's reports.
 
-    Deliberately small. A future local-persistence implementation (Phase 7C) has to
-    satisfy exactly this, and nothing here assumes the records are in memory.
+    **Every operation either consumer performs is declared here.** The interface is
+    deliberately record-oriented: a :class:`StoredReport` carries the report, its digest,
+    its cache-serving record and its failure record together, and :meth:`save` replaces all
+    of them at once. There is no separate "attach a failure" or "forget the serving record"
+    call, because partial updates are what let a replacement inherit a previous request's
+    metadata.
+
+    An independent implementation that satisfies this Protocol is enough to run the
+    controller: ``tests/test_report_store.py`` drives the real controller through one that
+    shares no code with :class:`SessionReportStore`.
     """
 
     def save(self, record: StoredReport) -> None:
-        """Store ``record`` under its own key, replacing anything already there."""
+        """Store ``record`` under its own key, replacing **everything** already there.
 
-    def load(self, key: str) -> StoredReport | None:
-        """The record under ``key``, or ``None`` if the session holds none."""
+        The record is the whole truth about that request: a record whose ``serving`` or
+        ``failure`` is ``None`` leaves no earlier serving or failure record behind.
+        """
+
+    def load(self, key: str | None) -> StoredReport | None:
+        """The record under ``key``, or ``None`` for an unknown or ``None`` key."""
 
     def list(self) -> list[str]:
         """Every request key the session holds a report for, in insertion order."""
+
+    def contains(self, key: str) -> bool:
+        """Whether the session holds a report under ``key``."""
 
     def delete(self, key: str) -> None:
         """Remove one report and everything kept about it, pointers included."""
@@ -88,6 +103,9 @@ class ReportStore(Protocol):
 
     def current_key(self, mode: str) -> str | None:
         """The request key of the report on show for ``mode``, if any."""
+
+    def current(self, mode: str) -> StoredReport | None:
+        """The record on show for ``mode``, if any."""
 
     def set_current(self, mode: str, key: str | None) -> None:
         """Point ``mode`` at ``key``; ``None`` clears the pointer."""
@@ -139,16 +157,23 @@ class SessionReportStore:
     # ------------------------------------------------------------------ reports
 
     def save(self, record: StoredReport) -> None:
+        """Replace everything kept under ``record.key``, not just the report.
+
+        A fresh report that replaces a cached one must not keep being described as
+        cache-served, and a successful report that replaces a failed one must not inherit
+        its failure record. Both follow from the record being the whole truth: whatever it
+        does not carry is removed rather than left behind.
+        """
         self._reports[record.key] = record.report
         self._digests[record.key] = record.digest
-        # A fresh report replaces a cached one on show: the serving record is written when
-        # there is one and removed when there is not, never left behind from a cache hit.
         if record.serving is not None:
             self._served[record.key] = record.serving
         else:
             self._served.pop(record.key, None)
         if record.failure is not None:
             self._failures[record.key] = record.failure
+        else:
+            self._failures.pop(record.key, None)
 
     def load(self, key: str | None) -> StoredReport | None:
         if key is None or key not in self._reports:
@@ -164,7 +189,10 @@ class SessionReportStore:
     def list(self) -> list[str]:
         return list(self._reports)
 
-    def __contains__(self, key: str) -> bool:
+    def contains(self, key: str) -> bool:
+        return key in self._reports
+
+    def __contains__(self, key: str) -> bool:  # the same thing, spelt for ``in``
         return key in self._reports
 
     def delete(self, key: str) -> None:
@@ -227,23 +255,6 @@ class SessionReportStore:
         for mode, key in list(self._current.items()):
             if self._digests.get(key) != digest:
                 self._current.pop(mode, None)
-
-    # ------------------------------------------------------------------ failures
-
-    def failure(self, key: str | None) -> Any | None:
-        return self._failures.get(key) if key is not None else None
-
-    def record_failure(self, key: str, failure: Any) -> None:
-        self._failures[key] = failure
-
-    # ------------------------------------------------------------------ cache serving
-
-    def serving(self, key: str | None) -> Any | None:
-        return self._served.get(key) if key is not None else None
-
-    def forget_serving(self, key: str) -> None:
-        """Stop describing ``key``'s report as cache-served, before a fresh one replaces it."""
-        self._served.pop(key, None)
 
 
 def records(store: SessionReportStore) -> Iterable[StoredReport]:

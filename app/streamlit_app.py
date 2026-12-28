@@ -416,9 +416,14 @@ def identity_for(question: str, settings: dict) -> limits.CacheIdentity | None:
     return CONTROLLER.cache_identity(question, settings)
 
 
-def serve_cached(identity: limits.CacheIdentity | None, key: str) -> bool:
-    """Show a cached report if there is one. No slot, no budget, no session count."""
-    if CONTROLLER.serve_cached(identity, key) is None:
+def serve_cached(question: str, settings: dict) -> bool:
+    """Show a cached report if there is one. No slot, no budget, no session count.
+
+    The question and the settings are passed, not a cache identity: the controller derives
+    the identity and the request key from its own verified selection, so this cannot ask
+    for one prediction's cached report while another prediction is selected.
+    """
+    if CONTROLLER.serve_cached(question, settings) is None:
         return False
     state.show_intro = False
     return True
@@ -436,18 +441,17 @@ def shared_pause() -> access.Pause | None:
     return CONTROLLER.shared_pause()
 
 
-def generate(
-    question: str, settings: dict, key: str, gen_mode: str, use_cache: bool = True
-) -> None:
+def generate(question: str, settings: dict, gen_mode: str, use_cache: bool = True) -> None:
     """Ask the controller for one report, and draw whatever came back.
 
     Every decision about whether to generate, what to send and what to record belongs to
     the controller; the order of its gates is documented there and in
     ``docs/phase7b/architecture.md``. This function renders the outcome.
+
+    The request is built by the controller, so the key always describes this question,
+    these settings and the prediction verified on this run.
     """
-    request = controller.ResearchRequest(
-        question=question, settings=settings, key=key, mode=gen_mode, use_cache=use_cache
-    )
+    request = CONTROLLER.build_request(question, settings, gen_mode, use_cache=use_cache)
     sink = StatusSink()
     try:
         show_result(CONTROLLER.run(request, sink), gen_mode)
@@ -497,7 +501,8 @@ def failure_notice(record: access.FailureRecord, personal: bool) -> access.Notic
 
 def _current_failure_is(kind: str, gen_mode: str) -> bool:
     """True when the report on show already explains this hosting limit (no duplicate)."""
-    record = store.failure(store.current_key(gen_mode))
+    shown = store.current(gen_mode)
+    record = shown.failure if shown is not None else None
     return bool(record and record.hosting_limit and f"hosting_{record.hosting_limit}" == kind)
 
 
@@ -513,14 +518,14 @@ def _offer_cached_reports() -> None:
     for label, text in content.SUGGESTED_QUESTIONS:
         identity = identity_for(text, defaults)
         if identity is not None and hosting.cache.contains(identity):
-            available.append((label, text, identity))
+            available.append((label, text))
     if not available:
         return
     st.markdown("**Cached reports you can still open**")
     st.caption("Generated earlier for the suggested questions; opening one sends nothing.")
-    for label, text, identity in available:
+    for label, text in available:
         if st.button(f"Open cached report: {label}", key=f"cached_{label}"):
-            if serve_cached(identity, vm.request_key(text, defaults, selection.cache_digest())):
+            if serve_cached(text, defaults):
                 st.rerun()
 
 
@@ -639,12 +644,12 @@ else:
     elif submitted and question.strip():
         # The prediction digest is part of the key: two experiments that share a question
         # and settings must not share a session slot, a failure record or a served marker.
-        key = vm.request_key(question, settings, selection.cache_digest())
-        if key in store and not regenerate:
+        key = CONTROLLER.canonical_key(question.strip(), settings)
+        if store.contains(key) and not regenerate:
             store.set_current(mode, key)
             st.toast("Showing the report already generated for this question and settings.")
         else:
-            generate(question.strip(), settings, key, mode, use_cache=not regenerate)
+            generate(question.strip(), settings, mode, use_cache=not regenerate)
     elif submitted:
         st.warning("Enter a research question first.")
     current = store.current_key(mode)
@@ -670,16 +675,19 @@ else:
             )
     elif personal and state.personal_key is None and status.personal_ready:
         st.caption("Enter your personal API key above to generate a report.")
-    if report is not None and report.status == "llm_error" and store.failure(current):
-        views.failure_panel(
-            failure_notice(store.failure(current), personal), HOSTED, switch_mode, mode
-        )
+    if report is not None and report.status == "llm_error" and _record.failure is not None:
+        views.failure_panel(failure_notice(_record.failure, personal), HOSTED, switch_mode, mode)
 
 if report is not None:
+    # The record behind whatever is on show, for its cache-serving caption. In the example
+    # mode there is no session record at all: the historical report is a committed file.
+    shown_record = store.current(mode)
     default_tab = params.get("tab") if params.get("tab") in TABS else "Report"
     t_report, t_pubs, t_pred, t_prov = st.tabs(TABS, default=default_tab)
     with t_report:
-        views.report_tab(report, extra_md, served=store.serving(store.current_key(mode)))
+        views.report_tab(
+            report, extra_md, served=shown_record.serving if shown_record is not None else None
+        )
     with t_pubs:
         views.publications_tab(report)
     with t_pred:
