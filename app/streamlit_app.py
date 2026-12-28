@@ -11,7 +11,6 @@ are precomputed; questions never create new predictions. Deep links:
 
 from __future__ import annotations
 
-import copy
 import os
 import sys
 from pathlib import Path
@@ -23,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import (  # noqa: E402
     access,
     content,
+    controller,
     diagnostics,
     hosting_mode,
     limits,
@@ -33,15 +33,11 @@ from app import (  # noqa: E402
     views,
 )
 from app import view_models as vm  # noqa: E402
-from src.models.api_errors import redact  # noqa: E402
-from src.models.llm import GENERATION_DEADLINE_S, LLMError  # noqa: E402
-from src.pipelines import research_pipeline  # noqa: E402
 from src.pipelines.prediction_selection import (  # noqa: E402
     REFERENCE_ID,
     PredictionSelectionError,
     available_selections,
 )
-from src.pipelines.research_pipeline import PipelineConfig, run_research  # noqa: E402
 
 EXAMPLE, LIVE, PERSONAL, LOCAL = access.EXAMPLE, access.LIVE, access.PERSONAL, access.LOCAL
 GENERATING = (LIVE, PERSONAL)  # the modes that call Gemini, each with its own quota scope
@@ -339,322 +335,146 @@ if REGISTRY_ROOT:
 views.prediction_banner(selection.context, provenance, selection=selection)
 
 
-def pipeline_config(settings: dict) -> PipelineConfig:
-    return PipelineConfig(
-        k=settings["k"],
-        fetch=settings["fetch"],
-        key_source=settings["key_source"],
-        max_output_tokens=CFG.max_output_tokens,
-        # The reference prediction keeps the released v2 prompt; an imported artifact gets
-        # the context-aware variant, which also changes the cache identity.
-        prompt_variant=selection.prompt_variant,
-    )
+# The research controller owns the orchestration: the gate order, the cache lookups, the
+# generation slot, the provider lifecycle, the request accounting and the failure handling.
+# It is built fresh on every run against the prediction verified above, and it imports no
+# Streamlit: everything it needs from this process arrives here (app/controller.py). What
+# stays on this side is the interface's own work -- the status box, the panels, the
+# messages, forgetting a rejected key and rerunning the script.
+CONTROLLER = controller.ResearchController(
+    selection=selection,
+    hosting=hosting,
+    status=status,
+    store=store,
+    session=controller.SessionState(state),
+    resources=controller.Resources(
+        provider=resources.provider,
+        personal_provider=resources.personal_provider,
+        embedder=resources.embedder,
+        index=resources.index,
+        secret_values=resources.secret_values,
+        index_version=lambda: resources.index_version(status.index_path, status.runtime),
+    ),
+    policy=controller.Policy(
+        hosted=HOSTED,
+        shared_off=shared_off,
+        all_off=all_off,
+        suggestions=content.SUGGESTED_QUESTIONS,
+        browser_timezone=browser_timezone,
+    ),
+)
+
+
+class StatusSink:
+    """Generation progress, drawn as Streamlit's own status box.
+
+    Opened when generation actually begins, so a provider or embedding model that cannot
+    be built shows its error in the page with no progress box above it, as before. The box
+    stays entered until ``close``, so anything the interface draws about the result lands
+    inside it, which is where an unexpected pipeline error has always appeared.
+    """
+
+    def __init__(self) -> None:
+        self.box = None
+
+    def start(self) -> None:
+        self.box = st.status("Generating report…", expanded=True)
+        self.box.__enter__()
+
+    def _say(self, label: str) -> None:
+        if label and self.box is not None:
+            self.box.update(label=label)
+            self.box.write(label)
+
+    def progress(self, stage: str) -> None:
+        self._say(vm.STAGE_LABELS.get(stage, stage))
+
+    def event(self, kind: str, info: dict) -> None:
+        self._say(vm.event_label(kind, info))
+
+    def finish(self, report_status: str, ok: bool) -> None:
+        if self.box is None:
+            return
+        if report_status == "error":  # the pipeline raised; no report status to show
+            self.box.update(label="Report generation failed", state="error")
+            return
+        self.box.update(
+            label=f"Report ready: {report_status.replace('_', ' ')}",
+            state="complete" if ok else "error",
+            expanded=False,
+        )
+
+    def close(self) -> None:
+        if self.box is not None:
+            self.box.__exit__(None, None, None)
+            self.box = None
 
 
 def identity_for(question: str, settings: dict) -> limits.CacheIdentity | None:
     """The cache identity of this request, or ``None`` when it may not be cached: only a
     predefined suggested question, with the approved settings, on the hosted shared key."""
-    config = pipeline_config(settings)
-    # Read the prompt identity off the config's own variant rather than the module default,
-    # so a cached report can never be served across prompt versions. The app always runs the
-    # released v2 prompt; this keeps that an observation about the config, not an assumption.
-    variant = research_pipeline.resolve_prompt_variant(config.prompt_variant)
-    return limits.cache_identity(
-        question=question,
-        settings=settings,
-        suggestions=content.SUGGESTED_QUESTIONS,
-        provenance=provenance,
-        selection=selection,
-        prompt_version=variant["version"],
-        prompt_sha256=variant["template_sha256"](),
-        pipeline_config=config,
-        embedding_model=status.index_model,
-        index_version=resources.index_version(status.index_path, status.runtime),
-        gemini_model=settings["model"],
-    )
+    return CONTROLLER.cache_identity(question, settings)
 
 
 def serve_cached(identity: limits.CacheIdentity | None, key: str) -> bool:
     """Show a cached report if there is one. No slot, no budget, no session count."""
-    hit = hosting.cache.get(identity) if identity is not None else None
-    if hit is None:
+    if CONTROLLER.serve_cached(identity, key) is None:
         return False
-    cached, serving = hit
-    record = report_store.StoredReport(key=key, report=cached, digest=DIGEST, serving=serving)
-    store.save(record)
-    store.set_current(LIVE, key)
     state.show_intro = False
     return True
 
 
 def personal_blocker() -> access.Notice | None:
-    """The only app limit on a personal key besides the shared concurrency slot."""
-    return access.hosting_notice("all_disabled", hosted=HOSTED) if all_off() else None
+    return CONTROLLER.personal_blocker()
 
 
 def shared_blocker() -> access.Notice | None:
-    """This app's own limits on the server's key, checked before anything is sent.
-
-    The administrator switches apply everywhere. The daily budget and the per-session
-    allowance protect a hosted deployment's shared key; on a local install the key is the
-    researcher's own and only their provider's quota applies."""
-    if all_off():
-        return access.hosting_notice("all_disabled", hosted=HOSTED)
-    if shared_off():
-        return access.hosting_notice("kill_switch", hosted=HOSTED)
-    if not HOSTED:
-        return None
-    if hosting.budget.remaining <= 0:
-        return access.hosting_notice(
-            "budget",
-            limit=CFG.shared_daily_requests,
-            resets_at=hosting.budget.resets_at(),
-            browser_tz=browser_timezone(),
-        )
-    if state.shared_reports_used >= CFG.session_shared_reports:
-        return access.hosting_notice("session", limit=CFG.session_shared_reports)
-    return None
+    return CONTROLLER.shared_blocker()
 
 
 def shared_pause() -> access.Pause | None:
-    failure = hosting.shared_pause.current()
-    if failure is None:
-        return None
-    return access.Pause(until=failure.resets_at, key=state.shared_pause_key, failure=failure)
+    return CONTROLLER.shared_pause()
 
 
 def generate(
     question: str, settings: dict, key: str, gen_mode: str, use_cache: bool = True
 ) -> None:
-    """Run the existing pipeline once and keep the report in the session.
+    """Ask the controller for one report, and draw whatever came back.
 
-    Order of checks, none of which sends anything: a cached report for a suggested
-    question is served at once (unless ``use_cache`` is False: the visitor asked for a
-    fresh report); otherwise this app's limits (administrator switches, budget, session
-    allowance) and the process-wide concurrency slot must allow a fresh generation. A
-    fresh report asked for in place of a cached one goes through exactly the same limits.
-    The slot is released however this function exits.
-
-    The live mode uses the shared, process-wide provider, with a guard that charges the
-    daily budget before every outbound attempt, retries included. The personal mode builds a
-    provider for this one request from the session's key and **closes** it when the
-    request ends, on every path; it is never cached and never used for another session or
-    another mode. A failed personal request is reported as such: nothing retries it with
-    the shared key. Every message built from an exception is redacted, and in the personal
-    mode the key's own value is scrubbed as well, whatever its shape.
+    Every decision about whether to generate, what to send and what to record belongs to
+    the controller; the order of its gates is documented there and in
+    ``docs/phase7b/architecture.md``. This function renders the outcome.
     """
-    if selection.synthetic:
-        # The pipeline refuses this too (SyntheticPredictionError), which is the real
-        # enforcement; this is the message a person should see instead of a traceback. A
-        # fixture's numbers are invented, so a report about them would cost a Gemini
-        # request and a Europe PMC search for an experiment that does not exist.
-        st.error(
-            "This is a synthetic test fixture, so no report can be generated for it. Its "
-            "numbers are invented: there is nothing for Gemini to interpret and nothing "
-            "for the literature to agree or disagree with. Select a real prediction to "
-            "generate a report.",
-            icon=":material/science:",
-        )
-        return
-    if not terms.may_generate(state, HOSTED):  # hosted: TERMS_OF_USE.md accepted first
-        st.warning(terms.NOT_ACCEPTED, icon=":material/gavel:")
-        return
-    personal = gen_mode == PERSONAL
-    if personal and state.personal_key is None:
-        st.error("Enter your personal API key first.", icon=":material/key_off:")
-        return
-    identity = None if personal else identity_for(question, settings)
-    if use_cache and serve_cached(identity, key):
-        return
-    blocker = personal_blocker() if personal else shared_blocker()
-    if blocker is not None:
-        views.failure_panel(blocker, HOSTED, switch_mode, gen_mode)
-        return
-    with hosting.gate.slot() as got:
-        if not got:
-            views.failure_panel(
-                access.hosting_notice("busy", hosted=HOSTED), HOSTED, switch_mode, gen_mode
-            )
-            return
-        if use_cache and serve_cached(identity, key):  # filled by another visitor meanwhile
-            return
-        if not personal and HOSTED:  # the per-session allowance is a hosted limit
-            state.shared_reports_used += 1
-        store.forget_serving(key)  # a fresh report replaces a cached one on show
-        if personal:
-            guard = hosting.personal_attempt_guard(all_off)
-        else:
-            guard = hosting.shared_attempt_guard(shared_off, all_off, count_budget=HOSTED)
-        secret = state.personal_key.reveal() if personal else None
-        opened: list = []  # this call's personal provider, local to this call only
-        try:
-            report, llm = _run(question, settings, gen_mode, secret, opened, guard)
-        finally:
-            for provider_ in opened:  # closed on success and on every failure path
-                provider_.close()
-            opened.clear()
-            del secret
-    if report is None:
-        return
-    store.save(report_store.StoredReport(key=key, report=report, digest=DIGEST))
-    store.set_current(gen_mode, key)
-    state.show_intro = False
-    if identity is not None:
-        hosting.cache.put(identity, report)  # refuses anything not clean and complete
-    if report.status == "llm_error":
-        store.record_failure(
-            key, access.FailureRecord(llm.failure, llm.error_message, llm.hosting_limit)
-        )
-        if personal and llm.failure is not None and llm.failure.kind == "auth":
-            forget_personal_key()  # a rejected key is useless; do not keep holding it
-            st.rerun()
-        if personal:
-            pause = access.pause_for(llm.failure, key)
-            if pause is not None:  # established daily exhaustion only
-                state.pauses[access.PERSONAL_SCOPE] = pause
-                st.rerun()  # redraw with Generate paused; nothing is re-sent
-        elif hosting.shared_pause.record(llm.failure):  # every session sees it
-            state.shared_pause_key = key
-            st.rerun()
-        if llm.hosting_limit:
-            st.rerun()  # redraw with this app's limit in force
-    if (personal_blocker() if personal else shared_blocker()) is not None:
-        st.rerun()  # that was the last allowed request: redraw with Generate unavailable
-
-
-def _run(
-    question: str,
-    settings: dict,
-    gen_mode: str,
-    secret: str | None,
-    opened: list,
-    before_attempt=None,
-):
-    """Build the provider and run the pipeline. Returns ``(report, recorder)``; ``(None,
-    None)`` after showing an error. A personal provider is appended to ``opened`` the moment
-    it exists, so the caller closes it whatever happens next."""
-    personal = gen_mode == PERSONAL
-
-    def safe(e: BaseException) -> str:
-        text = redact(e, 300)
-        for value in resources.secret_values():  # the server's own key and HF token
-            text = access.scrub(text, value)
-        return access.scrub(text, secret)
-
-    try:
-        if personal:
-            inner = resources.personal_provider(status.personal_model, secret)
-            opened.append(inner)
-        else:
-            inner = resources.provider(status.provider, status.model)
-        # Per request, so a failure recorded here belongs to this session only.
-        llm = access.FailureRecorder(
-            inner, secret, before_attempt, deadline_s=GENERATION_DEADLINE_S
-        )
-        del inner
-        if status.runtime:  # no index on disk: a fresh in-memory one per report, never saved
-            handle = None
-            emb = resources.embedder(status.index_model)
-        else:
-            handle = resources.index(str(status.index_path))
-            emb = resources.embedder(handle.store.model_id)
-    except (LLMError, ValueError) as e:
-        st.error(f"Live mode is not available: {safe(e)}")
-        return None, None
-    except Exception as e:  # missing packages, gated model access, network, memory
-        model_id = status.index_model or "the embedding model"
-        message = hosting_mode.resource_problem(
-            e, model_id, resources.secret_values(), hosted=HOSTED
-        )
-        st.error(access.scrub(message, secret), icon=":material/cloud_off:")
-        return None, None
-
-    state.generation_count += 1
-    meter = diagnostics.ReportMeter(
-        diagnostics.next_report_no(), settings.get("key_source") or "unknown"
+    request = controller.ResearchRequest(
+        question=question, settings=settings, key=key, mode=gen_mode, use_cache=use_cache
     )
-    with st.status("Generating report…", expanded=True) as box:
+    sink = StatusSink()
+    try:
+        show_result(CONTROLLER.run(request, sink), gen_mode)
+    finally:
+        sink.close()
 
-        def progress(stage: str) -> None:
-            label = vm.STAGE_LABELS.get(stage, stage)
-            box.update(label=label)
-            box.write(label)
 
-        def on_event(kind: str, info: dict) -> None:
-            meter.stage("gemini" if kind in ("gemini_request", "generating") else kind)
-            label = vm.event_label(kind, info)
-            if label:
-                box.update(label=label)
-                box.write(label)
+def show_result(result: controller.ResearchResult, gen_mode: str) -> None:
+    """Draw a result: a refusal panel, a plain message, or nothing when a report is ready.
 
-        requests_sent = [0]
-
-        def count_request() -> None:  # every outbound Gemini attempt, retries included
-            requests_sent[0] += 1
-            meter.gemini_requests = requests_sent[0]
-            on_event("gemini_request", {"request": requests_sent[0]})
-
-        llm.add_before_attempt(count_request)
-
-        try:
-            if status.runtime:
-                report = run_research(
-                    question,
-                    predictions=predictions,
-                    provenance=provenance,
-                    context=selection.context,
-                    vocabulary=selection.vocabulary,
-                    prediction_limitations=(
-                        None if selection.origin == "reference" else selection.limitations
-                    ),
-                    synthetic=selection.synthetic,
-                    store=hosting_mode.runtime_store(emb),
-                    embedder=emb,
-                    provider=llm,
-                    config=pipeline_config(settings),
-                    search_fn=hosting_mode.bounded_search(),
-                    progress=progress,
-                    events=on_event,
-                )
-            else:
-                with handle.lock:
-                    # Without "save", work on a copy so the cached index stays as on disk.
-                    store = handle.store if settings["save"] else copy.deepcopy(handle.store)
-                    report = run_research(
-                        question,
-                        predictions=predictions,
-                        provenance=provenance,
-                        context=selection.context,
-                        vocabulary=selection.vocabulary,
-                        prediction_limitations=(
-                            None if selection.origin == "reference" else selection.limitations
-                        ),
-                        synthetic=selection.synthetic,
-                        store=store,
-                        embedder=emb,
-                        provider=llm,
-                        config=pipeline_config(settings),
-                        progress=progress,
-                        events=on_event,
-                    )
-                    if settings["save"] and report.retrieval.added_to_index:
-                        store.save(handle.path)
-        except Exception as e:  # the pipeline handles API errors itself; this is a backstop
-            meter.finish("error")
-            box.update(label="Report generation failed", state="error")
-            st.error(f"Unexpected error ({type(e).__name__}): {safe(e)}")
-            return None, None
-        meter.finish(report.status)
-        llm.forget()
-        if report.generation is not None and report.generation.error:
-            report.generation.error = access.scrub(report.generation.error, secret)
-        ok = report.status in ("complete", "insufficient_evidence")
-        box.update(
-            label=f"Report ready: {report.status.replace('_', ' ')}",
-            state="complete" if ok else "error",
-            expanded=False,
-        )
-    return report, llm
+    A ready report is not drawn here. It is in the session now, and the tabs below render
+    whatever the current pointer names, which is what they have always done.
+    """
+    if result.kind in (controller.GENERATED, controller.CACHED):
+        state.show_intro = False
+    if result.notice is not None:
+        views.failure_panel(result.notice, HOSTED, switch_mode, gen_mode)
+    elif result.message:
+        say = st.warning if result.severity == "warning" else st.error
+        if result.icon:
+            say(result.message, icon=result.icon)
+        else:
+            say(result.message)
+    if result.clear_personal_key:
+        forget_personal_key()  # a rejected key is useless; do not keep holding it
+    if result.rerun:
+        st.rerun()  # redraw with a new limit, a pause or a cleared key in force
 
 
 def failure_notice(record: access.FailureRecord, personal: bool) -> access.Notice:
