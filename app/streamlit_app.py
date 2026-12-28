@@ -26,6 +26,7 @@ from app import (  # noqa: E402
     diagnostics,
     hosting_mode,
     limits,
+    report_store,
     resources,
     styles,
     terms,
@@ -55,8 +56,12 @@ st.set_page_config(
 )
 styles.apply()
 state = st.session_state
-state.setdefault("reports", {})  # request key -> ResearchReport, for this browser session
-state.setdefault("current", {})  # generation mode -> request key of the report on show
+# This session's reports, and everything kept about them: the request-keyed reports
+# themselves, the display pointer per generation mode, the verified prediction digest each
+# report was made for, its failure record and its cache-serving record. The store is a view
+# over this session's own state under the same keys the app has always used, so a session's
+# lifetime, isolation and clearing behaviour are unchanged (app/report_store.py).
+store = report_store.SessionReportStore(state)
 state.setdefault("generation_count", 0)  # LLM pipeline runs started in this session
 state.setdefault("question_text", DEFAULT_QUESTION)
 state.setdefault("question_nonce", 0)  # bumped to re-seed the input with a suggestion
@@ -64,7 +69,6 @@ state.setdefault("show_intro", True)
 # Which prediction this session is about: None means the committed reference prediction.
 # Only a local install with a registry can change it; the hosted app never reads it.
 state.setdefault("prediction_id", None)
-state.setdefault("failures", {})  # request key -> (ApiFailure | None, allowlisted message)
 # The visitor's own key: an access.PersonalKey, in this session's memory and nowhere else.
 state.setdefault("personal_key", None)
 state.setdefault("key_nonce", 0)  # bumped to give the key form a fresh, empty widget
@@ -73,11 +77,6 @@ state.setdefault("key_nonce", 0)  # bumped to give the key form a fresh, empty w
 state.setdefault("pauses", {})
 state.setdefault("shared_pause_key", None)  # request key, when this session hit it
 state.setdefault("shared_reports_used", 0)  # fresh shared-key generations this session
-state.setdefault("served", {})  # request key -> limits.CacheServing, for cached reports
-# request key -> the verified prediction digest the report under it was made for. The key
-# already carries that digest, but the pointer in ``current`` does not, so the pointer is
-# checked against it on every run (see the verification below the selection).
-state.setdefault("report_digest", {})
 
 params = st.query_params
 
@@ -212,13 +211,10 @@ with st.sidebar:
             else "Off: new papers are used for this report only and the index on disk is "
             "unchanged.",
         )
-    if state.reports and st.button(
+    if store.list() and st.button(
         "Clear generated reports", icon=":material/delete:", key="clear_reports"
     ):
-        state.reports.clear()
-        state.served.clear()
-        state.report_digest.clear()
-        state.current = {}
+        store.clear()
         st.rerun()
 
 # ----------------------------------------------------------------------------- header
@@ -255,7 +251,7 @@ if selection_error is not None:
     # Nothing below this point may run: no report, no tabs, no downloads, no generation.
     # Nothing is current either: with no verified prediction there is nothing for a report
     # pointer to be about, so it is dropped rather than left aimed at the last one.
-    state.current = {}
+    store.clear_current()
     st.error(
         f"**{state.prediction_id or 'The selected prediction'}** could not be verified, so "
         f"it is not selected and no report is shown for it.\n\n{selection_error}",
@@ -275,7 +271,7 @@ if selection_error is not None:
     )
     if chosen is not None:
         state.prediction_id = None if chosen == REFERENCE_ID else chosen
-        state.current = {}
+        store.clear_current()
         state.pop("prediction_recovery", None)
         st.rerun()
     views.about()
@@ -288,11 +284,10 @@ if selection_error is not None:
 # different digest, and a report generated under the old one is dropped from view rather
 # than shown under the new one's banner.
 DIGEST = selection.cache_digest()
-for _mode, _key in list(state.current.items()):
-    if state.report_digest.get(_key) != DIGEST:
-        state.current.pop(_mode, None)
+store.invalidate_stale_pointers(DIGEST)
 
-report = state.reports.get(state.current.get(mode))
+_shown = store.current(mode)
+report = _shown.report if _shown is not None else None
 showing_report = report is not None or mode == EXAMPLE
 # The personal-key and install modes put their own panel first: the page has to change
 # visibly when one is picked, not below a screen of onboarding.
@@ -338,7 +333,7 @@ if REGISTRY_ROOT:
         # context and stay in the session, but none of them is shown under the new
         # prediction's banner: the current pointer is dropped rather than relabelled.
         state.prediction_id = chosen
-        state.current = {}
+        store.clear_current()
         state.show_intro = True
         st.rerun()
 views.prediction_banner(selection.context, provenance, selection=selection)
@@ -385,10 +380,9 @@ def serve_cached(identity: limits.CacheIdentity | None, key: str) -> bool:
     if hit is None:
         return False
     cached, serving = hit
-    state.reports[key] = cached
-    state.served[key] = serving
-    state.report_digest[key] = DIGEST
-    state.current[LIVE] = key
+    record = report_store.StoredReport(key=key, report=cached, digest=DIGEST, serving=serving)
+    store.save(record)
+    store.set_current(LIVE, key)
     state.show_intro = False
     return True
 
@@ -486,7 +480,7 @@ def generate(
             return
         if not personal and HOSTED:  # the per-session allowance is a hosted limit
             state.shared_reports_used += 1
-        state.served.pop(key, None)  # a fresh report replaces a cached one on show
+        store.forget_serving(key)  # a fresh report replaces a cached one on show
         if personal:
             guard = hosting.personal_attempt_guard(all_off)
         else:
@@ -502,15 +496,14 @@ def generate(
             del secret
     if report is None:
         return
-    state.reports[key] = report
-    state.report_digest[key] = DIGEST
-    state.current[gen_mode] = key
+    store.save(report_store.StoredReport(key=key, report=report, digest=DIGEST))
+    store.set_current(gen_mode, key)
     state.show_intro = False
     if identity is not None:
         hosting.cache.put(identity, report)  # refuses anything not clean and complete
     if report.status == "llm_error":
-        state.failures[key] = access.FailureRecord(
-            llm.failure, llm.error_message, llm.hosting_limit
+        store.record_failure(
+            key, access.FailureRecord(llm.failure, llm.error_message, llm.hosting_limit)
         )
         if personal and llm.failure is not None and llm.failure.kind == "auth":
             forget_personal_key()  # a rejected key is useless; do not keep holding it
@@ -684,7 +677,7 @@ def failure_notice(record: access.FailureRecord, personal: bool) -> access.Notic
 
 def _current_failure_is(kind: str, gen_mode: str) -> bool:
     """True when the report on show already explains this hosting limit (no duplicate)."""
-    record = state.failures.get(state.current.get(gen_mode))
+    record = store.failure(store.current_key(gen_mode))
     return bool(record and record.hosting_limit and f"hosting_{record.hosting_limit}" == kind)
 
 
@@ -758,7 +751,7 @@ else:
             st.warning(problem, icon=":material/key_off:")
     # Shown unless the report on screen is the very failure that caused it (its own panel
     # already explains it). Another session's pause has no key here, so it always shows.
-    if paused and (pause.key is None or state.current.get(mode) != pause.key):
+    if paused and (pause.key is None or store.current_key(mode) != pause.key):
         notice = access.quota_notice(
             pause.failure, hosted=HOSTED, browser_tz=browser_timezone(), personal=personal
         )
@@ -827,15 +820,16 @@ else:
         # The prediction digest is part of the key: two experiments that share a question
         # and settings must not share a session slot, a failure record or a served marker.
         key = vm.request_key(question, settings, selection.cache_digest())
-        if key in state.reports and not regenerate:
-            state.current[mode] = key
+        if key in store and not regenerate:
+            store.set_current(mode, key)
             st.toast("Showing the report already generated for this question and settings.")
         else:
             generate(question.strip(), settings, key, mode, use_cache=not regenerate)
     elif submitted:
         st.warning("Enter a research question first.")
-    current = state.current.get(mode)
-    report = state.reports.get(current)
+    current = store.current_key(mode)
+    _record = store.load(current)
+    report = _record.report if _record is not None else None
     if report is None and ready and not blocked:
         st.caption("Ask a question to generate a report. Each report makes one Gemini request.")
         if HOSTED:
@@ -856,16 +850,16 @@ else:
             )
     elif personal and state.personal_key is None and status.personal_ready:
         st.caption("Enter your personal API key above to generate a report.")
-    if report is not None and report.status == "llm_error" and current in state.failures:
+    if report is not None and report.status == "llm_error" and store.failure(current):
         views.failure_panel(
-            failure_notice(state.failures[current], personal), HOSTED, switch_mode, mode
+            failure_notice(store.failure(current), personal), HOSTED, switch_mode, mode
         )
 
 if report is not None:
     default_tab = params.get("tab") if params.get("tab") in TABS else "Report"
     t_report, t_pubs, t_pred, t_prov = st.tabs(TABS, default=default_tab)
     with t_report:
-        views.report_tab(report, extra_md, served=state.served.get(state.current.get(mode)))
+        views.report_tab(report, extra_md, served=store.serving(store.current_key(mode)))
     with t_pubs:
         views.publications_tab(report)
     with t_pred:
