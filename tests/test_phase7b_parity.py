@@ -394,6 +394,18 @@ def _local_harness(tmp_path, offline, monkeypatch, *, papers=CORPUS, **kw):
     return harness
 
 
+#: A paper the fixture index does not hold, so a run that retrieves it really does change
+#: the store it is working on. Without one, "the index was not written" proves nothing:
+#: there was nothing to write.
+FRESH = Paper(
+    id="99",
+    source="MED",
+    pmid="99",
+    title="A further MYC and K562 study",
+    abstract="MYC knockdown in K562 cells altered erythroid genes in a later study.",
+)
+
+
 def _digest(path: Path) -> dict[str, str]:
     """Every file in the index directory, by content, so any write at all is visible."""
     return {
@@ -422,16 +434,29 @@ def test_the_local_index_branch_reaches_the_same_report_as_the_pipeline(
 
 def test_with_saving_disabled_the_local_index_on_disk_is_untouched(tmp_path, offline, monkeypatch):
     """The default: ``save`` is off, so the run works on an independent copy and the
-    cached source index is left exactly as it was, byte for byte."""
+    cached source index is left exactly as it was, byte for byte.
+
+    The retrieval is given a paper the index does not hold, so the run genuinely adds to
+    the copy it is working on. Otherwise an unchanged index would prove only that there was
+    nothing to add.
+    """
     path = tmp_path / "idx"
     harness = _local_harness(path, offline, monkeypatch)
+    harness.doubles.papers = [*CORPUS, FRESH]
     before = _digest(path)
     assert before, "the fixture index must actually have files to compare"
+    size_before = len(VectorStore.load(str(path)).papers)
 
-    result = harness.run(save=False)
+    result = harness.run("A different MYC question about K562 erythroid genes?", save=False)
 
     assert result.status == "complete"
+    assert result.report.retrieval.added_to_index == 1, (
+        "the run added nothing, so an untouched index proves nothing"
+    )
     assert _digest(path) == before, "a run with saving disabled wrote to the index on disk"
+    assert len(VectorStore.load(str(path)).papers) == size_before, (
+        "the index on disk gained the paper the working copy added"
+    )
 
 
 def test_working_on_a_copy_leaves_the_cached_source_index_object_unchanged(
@@ -441,12 +466,16 @@ def test_working_on_a_copy_leaves_the_cached_source_index_object_unchanged(
     the next run has to start from the same index this one did."""
     path = tmp_path / "idx"
     harness = _local_harness(path, offline, monkeypatch)
+    harness.doubles.papers = [*CORPUS, FRESH]
     handle = resources.IndexHandle(store=VectorStore.load(str(path)), path=path)
     harness.controller.resources = replace(harness.controller.resources, index=lambda _p: handle)
     before = len(handle.store.papers)
 
-    harness.run(save=False)
+    result = harness.run("A different MYC question about K562 erythroid genes?", save=False)
 
+    assert result.report.retrieval.added_to_index == 1, (
+        "the run added nothing to its working copy, so an unchanged source proves nothing"
+    )
     assert len(handle.store.papers) == before, (
         "the cached source index was mutated by a run with saving disabled"
     )
@@ -491,17 +520,17 @@ def test_saving_writes_the_index_only_where_it_is_permitted_and_needed(
     assert result.report.retrieval.added_to_index == 0
     assert _digest(path) == before, "the index was rewritten though nothing was added"
 
-    # Permitted and something new to add: now it is written.
-    fresh = Paper(
-        id="99",
-        source="MED",
-        pmid="99",
-        title="A further MYC and K562 study",
-        abstract="MYC knockdown in K562 cells altered erythroid genes in a later study.",
-    )
-    harness.doubles.papers = [*CORPUS, fresh]
+    # Permitted and something new to add: now it is written. The addition is required, not
+    # tolerated: a conditional assertion here would pass on a run that added nothing.
+    harness.doubles.papers = [*CORPUS, FRESH]
+    size_before = len(VectorStore.load(str(path)).papers)
     result = harness.run("A different MYC question about K562 erythroid genes?", save=True)
 
     assert result.status == "complete"
-    if result.report.retrieval.added_to_index:
-        assert _digest(path) != before, "an addition was not written to the index"
+    assert result.report.retrieval.added_to_index == 1, "the fresh paper was not added"
+    assert _digest(path) != before, "an addition was not written to the index"
+    reloaded = VectorStore.load(str(path))
+    assert len(reloaded.papers) == size_before + 1, "the index on disk did not grow by one"
+    assert any(getattr(p, "pmid", None) == FRESH.pmid for p in reloaded.papers), (
+        "the fresh paper is not in the index that was written to disk"
+    )

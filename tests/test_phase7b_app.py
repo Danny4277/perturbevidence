@@ -23,7 +23,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app import controller, report_store, resources  # noqa: E402
+from src.models.api_errors import classify  # noqa: E402
 from src.models.llm import LLMError  # noqa: E402
+from tests.test_api_errors import APIError, load  # noqa: E402
 from tests.test_phase7b_characterization import (  # noqa: E402,F401  (fixtures)
     OWN_QUESTION,
     SUGGESTION,
@@ -465,3 +467,78 @@ def test_a_failed_report_never_enters_the_cache_other_sessions_read(doubles):
 
     assert at.session_state["reports"], "no report was produced"
     assert len(resources.hosting().cache) == 0, "a failed report entered the shared cache"
+
+
+# ----------------------------- 9. the corrections of the second Phase 7B review round
+
+
+#: Long enough that a cut through it leaves an unmistakable fragment, and of no recognised
+#: credential shape, so only replacing the known value can remove it.
+BOUNDARY_MARKER = "SYNTHSECRETabcdefghijklmnopqrstuv"
+#: Enum-shaped, so the classifier keeps it in ``reason`` and ``quota_id``.
+STRUCTURED_MARKER = "SYNTHSECRETABCDEFGHIJKLMNOP"
+
+
+@pytest.mark.parametrize(
+    ("label", "padding"),
+    [("before the boundary", 100), ("crossing the boundary", 287), ("after the boundary", 320)],
+)
+def test_a_credential_cut_by_the_length_bound_reaches_no_visible_surface(
+    doubles, monkeypatch, caplog, capsys, label, padding
+):
+    """Through the running application: a configured credential quoted at the point where
+    the message is truncated. Before the correction the known values were replaced only
+    after the text had been cut, so a credential straddling the bound left a visible
+    fragment on the page.
+    """
+    monkeypatch.setenv("GEMINI_API_KEY", BOUNDARY_MARKER)
+    resources.hosting.clear()
+    assert BOUNDARY_MARKER in resources.secret_values()
+    failure = llm_failure("503-unavailable.json").failure
+    quoted = "x" * padding + BOUNDARY_MARKER + " and then some trailing detail"
+    doubles.responses = [
+        LLMError(quoted, retryable=True, failure=replace(failure, message=quoted, detail=quoted))
+    ]
+    at = app()
+    ask(at)
+
+    key = at.session_state["current"]["live"]
+    assert at.session_state["reports"][key].status == "llm_error", "the provider was not reached"
+    for surface in _surfaces(at, "live", caplog, capsys):
+        assert BOUNDARY_MARKER not in surface, f"{label}: the credential reached a surface"
+        assert BOUNDARY_MARKER[:8] not in surface, f"{label}: a fragment reached a surface"
+
+
+def test_a_stored_failures_structured_fields_hold_no_credential(doubles, monkeypatch):
+    """``repr`` hides ``ApiFailure.detail``, so the stored fields are inspected one by one.
+    ``reason`` and ``quota_id`` are copied from the error envelope and were never
+    sanitized before this round.
+    """
+    monkeypatch.setenv("GEMINI_API_KEY", STRUCTURED_MARKER)
+    resources.hosting.clear()
+    body = json.loads(
+        json.dumps(load("synthetic", "429-daily-quota-failure.json")).replace(
+            "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+            f"GenerateRequestsPerDay-{STRUCTURED_MARKER}",
+        )
+    )
+    body["error"]["details"][1]["reason"] = f"RATE_LIMIT_{STRUCTURED_MARKER}"
+    classified = classify(APIError(429, body))
+    assert STRUCTURED_MARKER in classified.reason, "the fixture does not carry the marker"
+    doubles.responses = [
+        LLMError(classified.message, retryable=classified.retryable, failure=classified)
+    ]
+    at = app()
+    ask(at)
+
+    key = at.session_state["current"]["live"]
+    stored = at.session_state["failures"][key]
+    assert stored is not None, "no failure was recorded"
+    recorded = stored.failure
+    for field in ("reason", "quota_id", "message", "detail"):
+        value = getattr(recorded, field) or ""
+        assert STRUCTURED_MARKER not in value, f"the marker survived in the stored {field}"
+    # The classification the application acts on is unchanged.
+    assert recorded.kind == classified.kind == "daily_quota"
+    assert recorded.shows_reset_time, "the reset information was lost"
+    assert STRUCTURED_MARKER not in page_text(at)

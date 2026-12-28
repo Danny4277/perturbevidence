@@ -23,10 +23,19 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app import access, content, controller, hosting_mode, limits, report_store, terms  # noqa: E402
+from app import (  # noqa: E402
+    access,
+    content,
+    controller,
+    hosting_mode,
+    limits,
+    report_store,
+    resources,
+    terms,
+)
 from app import views as views_exports  # noqa: E402
 from app.access import LIVE, PERSONAL, PersonalKey  # noqa: E402
-from src.models.api_errors import classify  # noqa: E402
+from src.models.api_errors import classify, redact  # noqa: E402
 from src.models.embeddings import HashingEmbedder  # noqa: E402
 from src.models.llm import LLMError, MockLLMProvider  # noqa: E402
 from src.pipelines import research_pipeline  # noqa: E402
@@ -70,6 +79,7 @@ class Recorder(MockLLMProvider):
 
     def __init__(self, returns_model: str | None = None, **kw) -> None:
         super().__init__(**kw)
+        #: The model this provider was built for, as the real providers record it.
         self.returns_model = returns_model
         self.closed = 0
         self.deadlines: list[float | None] = []
@@ -99,8 +109,17 @@ class Doubles:
         self.provider_error: BaseException | None = None
         self.embedder_error: BaseException | None = None
 
-    def _make(self) -> Recorder:
+    def _make(self, model: str | None = None) -> Recorder:
+        """A provider that records the model it was built for.
+
+        ``model_id`` is the model this provider was actually asked for, so the report's
+        ``generation.requested_model`` is the configured one rather than the mock's own
+        default. A double that answered for a model nobody asked for is exactly what let
+        the configured model and the request's model disagree unnoticed.
+        """
         extra = {"returns_model": self.returns_model}
+        if model is not None:
+            extra["model_id"] = model
         if self.responses is not None:
             return Recorder(responses=list(self.responses), **extra)
         return Recorder(responder=self.responder, **extra)
@@ -108,12 +127,12 @@ class Doubles:
     def provider(self, name, model) -> Recorder:
         if self.provider_error is not None:
             raise self.provider_error
-        made = self._make()
+        made = self._make(model)
         self.shared.append(made)
         return made
 
     def personal_provider(self, model, api_key) -> Recorder:
-        made = self._make()
+        made = self._make(model)
         made.api_key = api_key
         self.personal.append(made)
         return made
@@ -197,20 +216,25 @@ class Harness:
         self.doubles = doubles
         self.meters = meters
 
-    def settings(self, **over) -> dict:
+    def settings(self, mode: str = LIVE, **over) -> dict:
+        """The settings a request in ``mode`` must carry on this deployment.
+
+        The model is read from the controller's own configuration, because a request whose
+        model contradicts the configured one is refused: the harness used to supply
+        ``"gemini-test"`` while the shared provider was configured for ``"mock-model"``,
+        which is the disagreement the controller now rejects.
+        """
         s = {
             **limits.APPROVED_SETTINGS,
-            "model": "gemini-test",
-            "key_source": access.key_source(LIVE, self.controller.policy.hosted),
+            "model": self.controller.requested_model(mode),
+            "key_source": access.key_source(mode, self.controller.policy.hosted),
         }
         s.update(over)
         return s
 
     def settings_for(self, mode: str, **over) -> dict:
         """The settings a request in ``mode`` must carry on this deployment."""
-        settings = self.settings(**over)
-        settings["key_source"] = access.key_source(mode, self.controller.policy.hosted)
-        return settings
+        return self.settings(mode, **over)
 
     def request(self, question=QUESTION, *, mode=LIVE, use_cache=True, **over):
         """Built through the controller, so the key is the canonical one for this
@@ -902,10 +926,16 @@ def test_no_credential_reaches_any_report_surface(offline, name, fixture, secret
     assert len(harness.hosting.cache) == 0, "a failed report entered the shared cache"
 
 
-@pytest.mark.parametrize("variable", ["GEMINI_API_KEY", "HUGGINGFACEHUB_API_TOKEN"])
+@pytest.mark.parametrize("variable", [hosting_mode.GEMINI_KEY_NAMES[0], hosting_mode.HF_TOKEN_NAME])
 def test_no_server_credential_reaches_any_report_surface(offline, monkeypatch, variable):
     """Finding 1, the other credential scopes: the server's own Gemini key and the Hugging
-    Face token are scrubbed at the same boundary as a visitor's own key."""
+    Face token are scrubbed at the same boundary as a visitor's own key.
+
+    The value is handed to the controller here, because the subject is the sanitization
+    boundary. The configuration path that reads it is the subject of
+    ``test_the_configured_hugging_face_token_reaches_the_sanitization_boundary``; the
+    variables named are the ones this application actually reads, so the two agree.
+    """
     secret = "sk-server-side-synthetic-marker-0000"
     monkeypatch.setenv(variable, secret)
     quoted = f"request rejected for key={secret}"
@@ -1015,9 +1045,23 @@ def test_a_failed_refresh_leaves_the_cached_report_and_its_serving_record(offlin
     offline["search"] = first.doubles.search
     assert first.run(SUGGESTION).kind == controller.GENERATED
 
+    # Both setup failures, and one genuine failure *after* the pipeline has started: the
+    # earlier two happen while the provider and the embedder are being built, which is not
+    # a pipeline failure at all. The third reaches the provider and fails there, so the
+    # retrieval has already run and the report is half made when it goes wrong.
     for label, break_it in [
-        ("setup failure", lambda h: setattr(h.doubles, "provider_error", ValueError("no key"))),
-        ("pipeline failure", lambda h: setattr(h.doubles, "embedder_error", RuntimeError("boom"))),
+        (
+            "provider setup failure",
+            lambda h: setattr(h.doubles, "provider_error", ValueError("no key")),
+        ),
+        (
+            "embedder setup failure",
+            lambda h: setattr(h.doubles, "embedder_error", RuntimeError("boom")),
+        ),
+        (
+            "failure after the pipeline started",
+            lambda h: setattr(h.doubles, "responses", [RuntimeError("the provider broke")]),
+        ),
     ]:
         h = build(hosted=True, hosting=first.hosting)
         offline["search"] = h.doubles.search
@@ -1031,12 +1075,21 @@ def test_a_failed_refresh_leaves_the_cached_report_and_its_serving_record(offlin
         refresh = h.run(SUGGESTION, use_cache=False)
 
         assert refresh.kind == controller.FAILED, f"{label}: the refresh should have failed"
+        if label == "failure after the pipeline started":
+            # The provider really was reached and the pipeline really was running: the
+            # retrieval ran and an attempt was made before anything went wrong.
+            assert h.doubles.attempts >= 1, "the provider was never reached"
+            assert h.doubles.searches, "the pipeline never got as far as retrieval"
+        else:
+            assert h.doubles.attempts == 0, f"{label}: this is a setup failure, not a run"
         after = h.store.load(key)
         assert after is not None, f"{label}: the earlier report was lost"
         assert after.report is before.report, f"{label}: the earlier report was replaced"
+        assert after.digest == before.digest, f"{label}: the prediction digest changed"
         assert after.serving is not None, (
             f"{label}: the earlier report lost its cache-serving provenance"
         )
+        assert h.store.current_key(LIVE) == key, f"{label}: the current pointer moved"
 
 
 @pytest.mark.parametrize(
@@ -1289,3 +1342,635 @@ def test_an_approved_cached_report_stays_available_while_a_scope_is_paused(offli
     fresh = h.run(SUGGESTION, use_cache=False)
     assert fresh.kind == controller.REFUSED
     assert h.doubles.providers == []
+
+
+# --------------------------------- G. the corrections of the second Phase 7B review round
+#
+# Three defects, each reproduced against 5a436a2 before it was corrected:
+#
+# 1. The cache identity was built from ``settings["model"]`` while the provider was built
+#    from the configured ``status.model``, and nothing checked that they agreed.
+# 2. The request identity's payload puts the question under ``"q"`` and then spreads the
+#    settings over it, so a settings field named ``q`` displaced the question; unknown and
+#    wrongly typed fields were accepted or raised.
+# 3. Credentials were replaced *after* the text had been truncated, so one straddling the
+#    length bound left a visible prefix behind.
+
+
+# --- finding 1: the configured model and the requested model must agree
+
+
+def _configured(h: Harness, shared: str | None = None, personal: str | None = None) -> Harness:
+    """``h`` with its configured models replaced. ``status`` is a namespace, not a frozen
+    dataclass, so the fields are set directly."""
+    if shared is not None:
+        h.controller.status.model = shared
+    if personal is not None:
+        h.controller.status.personal_model = personal
+    return h
+
+
+@pytest.mark.parametrize(
+    ("label", "hosted", "mode", "claimed"),
+    [
+        ("shared", True, LIVE, "some-other-model"),
+        ("personal", True, PERSONAL, "some-other-model"),
+        ("local environment", False, LIVE, "some-other-model"),
+    ],
+)
+def test_a_request_naming_a_model_this_deployment_does_not_use_is_refused(
+    offline, label, hosted, mode, claimed
+):
+    """Finding 1. The configured model is the authority. A request naming another one is
+    refused before a provider, retrieval, a charge, a report or a pointer exists.
+
+    Reproduced before the correction: a controller configured for one model generated a
+    report and cached it under an identity recording a different one.
+    """
+    h = build(hosted=hosted, personal_key=FAKE_KEY)
+    offline["search"] = h.doubles.search
+    expected = h.controller.requested_model(mode)
+    assert claimed != expected, "the test must actually name a different model"
+
+    result = h.run(SUGGESTION, mode=mode, model=claimed)
+
+    assert result.kind == controller.REFUSED, label
+    assert claimed in (result.message or ""), "the refusal does not say which model"
+    assert expected in (result.message or ""), "the refusal does not name the configured one"
+    _assert_nothing_was_spent(h, label)
+
+
+@pytest.mark.parametrize(
+    ("label", "model"),
+    [
+        ("missing", None),
+        ("empty", ""),
+        ("whitespace", "   "),
+        ("an integer", 3),
+        ("a list", ["gemini"]),
+    ],
+)
+def test_a_request_without_a_usable_model_identity_is_refused(offline, label, model):
+    """Finding 1. A model identity has to be a nonempty string; nothing is coerced."""
+    h = hosted_harness(offline)
+    settings = h.settings()
+    if model is None:
+        del settings["model"]
+    else:
+        settings["model"] = model
+
+    result = h.controller.run(h.controller.build_request(QUESTION, settings, LIVE))
+
+    assert result.kind == controller.REFUSED, label
+    _assert_nothing_was_spent(h, label)
+
+
+def test_a_deployment_with_no_configured_model_generates_nothing(offline):
+    """Finding 1. With no model configured there is nothing to request, and the controller
+    says so rather than asking a provider for ``None``."""
+    h = _configured(hosted_harness(offline), shared="")
+
+    result = h.controller.run(h.controller.build_request(QUESTION, h.settings(model="x"), LIVE))
+
+    assert result.kind == controller.REFUSED
+    assert "No model is configured" in (result.message or "")
+    _assert_nothing_was_spent(h, "no configured model")
+
+
+def test_two_controllers_with_different_models_never_share_a_cached_report(offline, monkeypatch):
+    """Finding 1, the defect itself. Two deployments configured for different models share
+    one process-wide cache; a report written by one must never be served as the other's.
+
+    Before the correction the identity recorded ``settings["model"]``, so both controllers
+    could present the same identity and the first one's report was served to the second.
+    """
+    shared_cache = limits.Hosting(limits.LimitsConfig())
+    a = _configured(hosted_harness(offline, hosting=shared_cache), shared="model-a")
+    b = _configured(hosted_harness(offline, hosting=shared_cache), shared="model-b")
+    b.store.clear()
+
+    offline["search"] = a.doubles.search
+    made = a.run(SUGGESTION)
+    assert made.kind == controller.GENERATED and len(shared_cache.cache) == 1
+    assert [p.model_id for p in a.doubles.shared] == ["model-a"], "the wrong model was asked for"
+    assert made.report.generation.requested_model == "model-a"
+
+    # 8. A correct request for model-a still receives its own cache hit.
+    offline["search"] = a.doubles.search
+    own = a.controller.serve_cached(SUGGESTION, a.settings())
+    assert own is not None and own.kind == controller.CACHED, "a model lost its own cache hit"
+
+    # 7. The public cache path refuses to serve model-a's report as model-b's.
+    offline["search"] = b.doubles.search
+    assert b.controller.serve_cached(SUGGESTION, b.settings()) is None, (
+        "another model's cached report was served through serve_cached"
+    )
+    # 6. And so does run(): it generates with model-b rather than serving model-a's report.
+    through_run = b.run(SUGGESTION)
+    assert through_run.kind == controller.GENERATED, "another model's report was served by run()"
+    assert [p.model_id for p in b.doubles.shared] == ["model-b"]
+    assert through_run.report.generation.requested_model == "model-b"
+    assert len(shared_cache.cache) == 2, "the two models' reports did not stay apart"
+
+
+def test_a_provider_alias_reporting_a_dated_build_keeps_both_identities(offline):
+    """Finding 1 must not blur the configured model and the version the provider answers
+    with. A real alias returns a dated build; that stays recorded as the returned version
+    while the requested model remains the configured one."""
+    returned = "mock-model-001-dated-build"
+    h = hosted_harness(offline, doubles=Doubles(returns_model=returned))
+    offline["search"] = h.doubles.search
+
+    result = h.run(SUGGESTION)
+
+    generation = result.report.generation
+    assert generation.requested_model == h.controller.requested_model(LIVE) == "mock-model"
+    assert generation.returned_model_version == returned, "the returned version was lost"
+    assert generation.requested_model != generation.returned_model_version
+    payload = views_exports.export_json(result.report)
+    assert returned in payload, "the returned version is missing from the export"
+
+
+# --- finding 2: one authoritative request contract
+
+
+@pytest.mark.parametrize(
+    ("label", "field"),
+    [
+        ("the identity's own question field", "q"),
+        ("the identity's prediction field", "prediction"),
+        ("an unknown configuration field", "temperature"),
+        ("a plausible but unsupported field", "ranking_strategy"),
+    ],
+)
+def test_a_settings_field_this_application_does_not_accept_is_refused(offline, label, field):
+    """Finding 2. Unexpected fields were ignored. ``q`` in particular displaced the
+    question in the request identity, so two different questions shared one key."""
+    h = hosted_harness(offline)
+
+    result = h.controller.run(
+        h.controller.build_request(QUESTION, h.settings(**{field: "anything"}), LIVE)
+    )
+
+    assert result.kind == controller.REFUSED, label
+    assert field in (result.message or ""), "the refusal does not name the field"
+    _assert_nothing_was_spent(h, label)
+
+
+def test_two_different_questions_can_never_share_one_request_identity(offline):
+    """Finding 2, the defect itself. Reproduced before the correction: with a settings
+    field named ``q``, two unrelated questions produced one key, both completed, and one
+    store slot held whichever finished last."""
+    h = hosted_harness(offline)
+    first = "What does MYC knockdown do to erythroid differentiation?"
+    second = "What does this prediction say about apoptosis instead?"
+    hijacked = h.settings(q="the question the identity would really use")
+
+    a = h.controller.run(h.controller.build_request(first, hijacked, LIVE))
+    b = h.controller.run(h.controller.build_request(second, hijacked, LIVE))
+
+    assert a.kind == b.kind == controller.REFUSED
+    assert h.store.list() == [], "a hijacked request occupied a report slot"
+    # Without the hijacking field the two questions keep two identities, as they always did.
+    keys = {h.controller.canonical_key(q, h.settings()) for q in (first, second)}
+    assert len(keys) == 2, "two different questions share one request identity"
+
+
+@pytest.mark.parametrize(
+    ("label", "over"),
+    [
+        ("k as a float", {"k": 12.0}),
+        ("k as a boolean", {"k": True}),
+        ("k as not-a-number", {"k": float("nan")}),
+        ("k as positive infinity", {"k": float("inf")}),
+        ("k as negative infinity", {"k": float("-inf")}),
+        ("k as a string", {"k": "12"}),
+        ("fetch as the integer 1", {"fetch": 1}),
+        ("fetch as the integer 0", {"fetch": 0}),
+        ("save as the integer 0", {"save": 0}),
+        ("save as the integer 1", {"save": 1}),
+    ],
+)
+def test_a_setting_of_the_wrong_type_is_refused_rather_than_converted(offline, label, over):
+    """Finding 2. Each value is checked for what it actually is, before any conversion:
+    ``True`` is an ``int`` in Python and ``1`` is not a boolean. Before the correction a
+    float ``k`` and an integer flag were accepted, and a non-finite ``k`` raised
+    ``OverflowError`` out of the controller.
+    """
+    h = hosted_harness(offline)
+
+    result = h.controller.run(h.controller.build_request(QUESTION, h.settings(**over), LIVE))
+
+    assert result.kind == controller.REFUSED, label
+    _assert_nothing_was_spent(h, label)
+
+
+@pytest.mark.parametrize("field", ["k", "fetch", "save", "model", "key_source"])
+def test_a_missing_setting_is_refused(offline, field):
+    """Finding 2. Every permitted field is required; none is defaulted here."""
+    h = hosted_harness(offline)
+    settings = h.settings()
+    del settings[field]
+
+    result = h.controller.run(h.controller.build_request(QUESTION, settings, LIVE))
+
+    assert result.kind == controller.REFUSED
+    assert field in (result.message or "")
+    _assert_nothing_was_spent(h, field)
+
+
+@pytest.mark.parametrize(
+    ("label", "question"), [("an integer", 7), ("none", None), ("a list", ["a question"])]
+)
+def test_a_question_that_is_not_text_is_refused_safely(offline, label, question):
+    """Finding 2. Before the correction these raised ``AttributeError`` from inside the
+    identity, because the question was split before anything checked its type."""
+    h = hosted_harness(offline)
+
+    result = h.controller.run(h.controller.build_request(question, h.settings(), LIVE))
+
+    assert result.kind == controller.REFUSED, label
+    assert result.key == "", "a malformed request was given a key"
+    _assert_nothing_was_spent(h, label)
+
+
+@pytest.mark.parametrize("k", [4, 12, 20])
+def test_a_valid_request_at_each_end_of_the_permitted_range_still_runs(offline, k):
+    """Finding 2 must not narrow what a valid request may ask for: the inclusive 4-20 range
+    is unchanged."""
+    h = build()  # a local install, where k is the researcher's to choose
+    offline["search"] = h.doubles.search
+
+    result = h.run(k=k)
+
+    assert result.kind == controller.GENERATED and result.report.status == "complete"
+    assert result.report.generation.settings["k"] == k
+
+
+def test_whitespace_in_a_question_is_normalized_into_one_identity(offline):
+    """Finding 2 leaves the existing identity of a valid request exactly as it was: the
+    question's internal whitespace is still collapsed, so the same question typed with
+    different spacing keeps one key and one cached report."""
+    h = hosted_harness(offline)
+    spaced = SUGGESTION.replace(" ", "   ", 1) + "  "
+
+    assert h.controller.canonical_key(spaced, h.settings()) == h.controller.canonical_key(
+        SUGGESTION, h.settings()
+    )
+    made = h.run(SUGGESTION)
+    assert made.kind == controller.GENERATED
+    served = h.controller.serve_cached(spaced, h.settings())
+    assert served is not None and served.kind == controller.CACHED
+
+
+def test_a_requests_settings_cannot_be_changed_after_it_is_built(offline):
+    """Finding 2. A caller must not be able to validate a request and then edit the
+    configuration it runs with, which would make the executed settings disagree with the
+    identity its report is stored and cached under."""
+    h = hosted_harness(offline)
+    request = h.controller.build_request(SUGGESTION, h.settings(), LIVE)
+
+    with pytest.raises(TypeError):
+        request.settings["k"] = 20
+    with pytest.raises(TypeError):
+        del request.settings["save"]
+    with pytest.raises(AttributeError):
+        request.settings = dict(request.settings) | {"k": 20}
+
+    result = h.controller.run(request)
+    assert result.kind == controller.GENERATED
+    assert result.report.generation.settings["k"] == limits.APPROVED_SETTINGS["k"]
+
+
+@pytest.mark.parametrize(
+    ("label", "over"),
+    [
+        ("an unknown field", {"nonsense": 1}),
+        ("a float k", {"k": 12.0}),
+        ("a contradictory model", {"model": "some-other-model"}),
+    ],
+)
+def test_a_malformed_request_never_displaces_an_existing_report(offline, label, over):
+    """Finding 2. A refused request must leave a valid report, its prediction digest and
+    its current pointer exactly as they were."""
+    h = hosted_harness(offline)
+    good = h.run(SUGGESTION)
+    assert good.kind == controller.GENERATED
+    before = h.store.load(good.key)
+    pointer = h.store.current_key(LIVE)
+
+    bad = h.controller.run(h.controller.build_request(SUGGESTION, h.settings(**over), LIVE))
+
+    assert bad.kind == controller.REFUSED, label
+    after = h.store.load(good.key)
+    assert after is not None and after.report is before.report, f"{label}: the report changed"
+    assert after.digest == before.digest, f"{label}: the prediction digest changed"
+    assert h.store.current_key(LIVE) == pointer, f"{label}: the pointer moved"
+    assert h.store.list() == [good.key], f"{label}: another slot was occupied"
+
+
+@pytest.mark.parametrize(
+    ("label", "over"),
+    [
+        ("an unknown field", {"nonsense": 1}),
+        ("the identity's question field", {"q": "x"}),
+        ("a float k", {"k": 12.0}),
+        ("a contradictory model", {"model": "some-other-model"}),
+        ("an empty model", {"model": ""}),
+    ],
+)
+def test_the_public_cache_path_refuses_a_malformed_request_too(offline, label, over):
+    """Finding 2. ``serve_cached`` is public and stores into this session, so the same
+    contract guards it: a request the controller would refuse is not served either."""
+    h = hosted_harness(offline)
+    made = h.run(SUGGESTION)
+    assert made.kind == controller.GENERATED and len(h.hosting.cache) == 1
+    h.store.clear()
+    h.store.clear_current()
+
+    assert h.controller.serve_cached(SUGGESTION, h.settings(**over)) is None, label
+    assert h.store.list() == [], f"{label}: the cache path stored a report"
+    assert h.store.current_key(LIVE) is None, f"{label}: the cache path moved the pointer"
+    # The same question with valid settings is still served.
+    assert h.controller.serve_cached(SUGGESTION, h.settings()) is not None
+
+
+@pytest.mark.parametrize(
+    ("label", "hosted", "mode"),
+    [("shared", True, LIVE), ("personal", True, PERSONAL), ("local environment", False, LIVE)],
+)
+def test_each_deployments_own_valid_request_is_still_accepted(offline, label, hosted, mode):
+    """Finding 2 must not refuse any request that was valid before. One valid request per
+    key source, each with the model and provenance that deployment actually uses."""
+    h = build(hosted=hosted, personal_key=FAKE_KEY)
+    offline["search"] = h.doubles.search
+
+    request = h.controller.build_request(QUESTION, h.settings_for(mode), mode)
+
+    assert h.controller.validate(request) is None, label
+    assert request.settings["key_source"] == access.key_source(mode, hosted)
+    result = h.controller.run(request)
+    assert result.kind == controller.GENERATED and result.report.status == "complete", label
+
+
+# --- finding 3: credentials are removed before the text is truncated
+
+
+#: A synthetic marker with no recognizable credential shape, long enough that a cut through
+#: it leaves an unmistakable fragment behind.
+TRUNCATION_MARKER = "SYNTHSECRETabcdefghijklmnopqrstuv"
+#: An enum-shaped marker, so it survives the classifier's own shape checks on ``reason``
+#: and ``quota_id`` and reaches the session's stored failure.
+STRUCTURED_MARKER = "SYNTHSECRETABCDEFGHIJKLMNOP"
+
+
+@pytest.mark.parametrize(
+    ("label", "padding"),
+    [("before the boundary", 100), ("crossing the boundary", 287), ("after the boundary", 320)],
+)
+def test_a_credential_is_removed_wherever_the_length_bound_falls(offline, label, padding):
+    """Finding 3, the defect itself. ``_safe`` redacted -- which collapses and truncates --
+    before replacing the known values, so a credential straddling the 300-character bound
+    left its first characters behind where no later replacement could match them.
+
+    Reproduced before the correction: the crossing case left a visible fragment of the
+    marker in the message a visitor is shown.
+    """
+    h = build(secrets=(TRUNCATION_MARKER,))
+    offline["search"] = h.doubles.search
+    text = "x" * padding + TRUNCATION_MARKER + " and then some trailing detail"
+
+    message = h.controller._safe(RuntimeError(text), None)
+
+    assert TRUNCATION_MARKER not in message, label
+    # The distinctive leading fragment, not merely the whole value: that is what survived.
+    assert TRUNCATION_MARKER[:8] not in message, f"{label}: a fragment of the credential survived"
+    assert len(message) <= 301, "the length bound was lost"
+
+
+@pytest.mark.parametrize(
+    ("label", "padding"),
+    [("before the boundary", 100), ("crossing the boundary", 287), ("after the boundary", 320)],
+)
+def test_a_provider_setup_failure_cannot_leave_a_credential_fragment(offline, label, padding):
+    """Finding 3 on the provider-setup path: the provider cannot be built and the message
+    is composed from the exception's own text."""
+    quoted = "y" * padding + TRUNCATION_MARKER + " while opening the provider"
+    doubles = Doubles()
+    doubles.provider_error = LLMError(quoted, retryable=False)
+    h = build(doubles=doubles, secrets=(TRUNCATION_MARKER,))
+    offline["search"] = doubles.search
+
+    result = h.run()
+
+    assert result.kind == controller.FAILED, label
+    assert TRUNCATION_MARKER not in (result.message or "")
+    assert TRUNCATION_MARKER[:8] not in (result.message or ""), f"{label}: a fragment survived"
+
+
+@pytest.mark.parametrize(
+    ("label", "padding"),
+    [("before the boundary", 100), ("crossing the boundary", 287), ("after the boundary", 320)],
+)
+def test_an_unexpected_pipeline_failure_cannot_leave_a_credential_fragment(
+    offline, monkeypatch, label, padding
+):
+    """Finding 3 on the controller's own backstop: an exception the pipeline does not
+    handle, whose text quotes a configured credential."""
+    quoted = "z" * padding + TRUNCATION_MARKER + " from somewhere inside the pipeline"
+    h = build(secrets=(TRUNCATION_MARKER,))
+    offline["search"] = h.doubles.search
+
+    def explode(*a, **kw):
+        raise RuntimeError(quoted)
+
+    monkeypatch.setattr(research_pipeline, "run_research", explode)
+
+    result = h.run()
+
+    assert result.kind == controller.FAILED, label
+    assert TRUNCATION_MARKER not in (result.message or "")
+    assert TRUNCATION_MARKER[:8] not in (result.message or ""), f"{label}: a fragment survived"
+
+
+def test_several_configured_credentials_in_one_exception_are_all_removed(offline):
+    """Finding 3. Every credential this process holds is replaced, not only the first, and
+    not only the one belonging to this session."""
+    server, token, personal = (
+        "sk-server-synthetic-marker-000000000",
+        "hf_syntheticmarkertokenvalue00000",
+        FAKE_KEY,
+    )
+    quoted = f"rejected: gemini={server} hf={token} personal={personal}"
+    h = build(secrets=(server, token), personal_key=personal)
+    offline["search"] = h.doubles.search
+
+    message = h.controller._safe(RuntimeError(quoted), personal)
+
+    for name, value in [("server key", server), ("HF token", token), ("personal key", personal)]:
+        assert value not in message, f"the {name} survived"
+        assert value[:8] not in message, f"a fragment of the {name} survived"
+
+
+def test_a_classified_failures_structured_metadata_keeps_no_credential(offline):
+    """Finding 3. ``reason`` and ``quota_id`` are copied from the error envelope and were
+    never sanitized, so a credential quoted in either stayed in this session's failure
+    record. ``repr`` hides ``detail``, so each field is inspected by name.
+
+    Reproduced before the correction: both fields still held the marker after sanitization.
+    """
+    body = json.loads(
+        json.dumps(load("synthetic", "429-daily-quota-failure.json")).replace(
+            "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+            f"GenerateRequestsPerDay-{STRUCTURED_MARKER}",
+        )
+    )
+    body["error"]["details"][1]["reason"] = f"RATE_LIMIT_{STRUCTURED_MARKER}"
+    failure = classify(APIError(429, body))
+    assert STRUCTURED_MARKER in failure.reason and STRUCTURED_MARKER in failure.quota_id, (
+        "the fixture does not actually carry the marker into the structured fields"
+    )
+
+    error = LLMError(failure.message, retryable=failure.retryable, failure=failure)
+    h = build(doubles=Doubles(responses=[error]), hosted=True, secrets=(STRUCTURED_MARKER,))
+    offline["search"] = h.doubles.search
+
+    result = h.run()
+
+    assert result.status == "llm_error", "the provider was not reached"
+    stored = h.store.load(result.key)
+    recorded = stored.failure.failure
+    for field in ("reason", "quota_id", "message", "detail"):
+        value = getattr(recorded, field) or ""
+        assert STRUCTURED_MARKER not in value, f"the marker survived in {field}"
+    # The classification itself is untouched: this is a replacement, not a reclassification.
+    assert recorded.kind == failure.kind == "daily_quota"
+    assert recorded.retryable == failure.retryable
+    assert recorded.resets_at == failure.resets_at
+    assert recorded.shows_reset_time, "the reset information was lost"
+
+
+def test_a_diagnostic_already_truncated_upstream_is_dropped_rather_than_kept_in_part(offline):
+    """Finding 3. ``ApiFailure.detail`` reaches this boundary already redacted and
+    truncated, so a credential cut at that bound leaves a fragment this application cannot
+    remove. The optional diagnostic is dropped instead; nothing else about the failure is.
+    """
+    cut = redact("w" * 290 + TRUNCATION_MARKER, 300)
+    assert TRUNCATION_MARKER not in cut and TRUNCATION_MARKER[:8] in cut, (
+        "the fixture does not actually reproduce a cut through the credential"
+    )
+    failure = replace(llm_failure("503-unavailable.json").failure, detail=cut)
+    error = LLMError(failure.message, retryable=failure.retryable, failure=failure)
+    h = build(doubles=Doubles(responses=[error]), hosted=True, secrets=(TRUNCATION_MARKER,))
+    offline["search"] = h.doubles.search
+
+    result = h.run()
+
+    recorded = h.store.load(result.key).failure.failure
+    assert recorded.detail is None, "a partial credential was kept as a diagnostic"
+    assert recorded.kind == failure.kind and recorded.retryable == failure.retryable
+    # An ordinary bounded diagnostic is still kept.
+    ordinary = replace(failure, detail="an ordinary bounded diagnostic")
+    keeper = access.FailureRecorder(None, None, None, extra_secrets=(TRUNCATION_MARKER,))
+    assert keeper.sanitize_detail(ordinary.detail) == "an ordinary bounded diagnostic"
+
+
+@pytest.mark.parametrize(
+    ("scope", "personal_key", "secrets"),
+    [
+        ("personal", TRUNCATION_MARKER, ()),
+        ("server gemini", None, ("sk-server-synthetic-marker-000000000",)),
+        ("hugging face", None, ("hf_syntheticmarkertokenvalue00000",)),
+    ],
+)
+def test_every_credential_scope_is_removed_at_the_truncation_boundary(
+    offline, scope, personal_key, secrets, capsys
+):
+    """Finding 3 across the credential scopes, on the ordinary typed ``LLMError`` path that
+    the previous round corrected: that fix stays, and the ordering fix joins it."""
+    secret = personal_key or secrets[0]
+    quoted = "q" * 287 + secret + " during generation"
+    failure = llm_failure("503-unavailable.json").failure
+    error = LLMError(quoted, retryable=failure.retryable, failure=replace(failure, detail=quoted))
+    h = build(
+        doubles=Doubles(responses=[error]),
+        hosted=True,
+        personal_key=personal_key,
+        secrets=secrets,
+    )
+    offline["search"] = h.doubles.search
+
+    result = h.run(mode=PERSONAL if personal_key else LIVE)
+
+    assert result.requests_sent >= 1, "no request was made: nothing was sanitized"
+    assert result.status == "llm_error"
+    for surface, text in _surfaces(h, result, secret).items():
+        assert secret not in text, f"{scope}: the credential reached the {surface}"
+        assert secret[:8] not in text, f"{scope}: a fragment reached the {surface}"
+    captured = capsys.readouterr()
+    for stream, text in [("stdout", captured.out), ("stderr", captured.err)]:
+        assert secret[:8] not in text, f"{scope}: a fragment reached {stream}"
+    assert len(h.hosting.cache) == 0, "a failed report entered the shared cache"
+
+
+# --- the remaining coverage gaps the second review round named
+
+
+def test_the_configured_hugging_face_token_reaches_the_sanitization_boundary(offline, monkeypatch):
+    """The application reads its Hugging Face token as ``hosting_mode.HF_TOKEN_NAME``, and
+    the controller is given ``app.resources.secret_values`` to read it with.
+
+    The earlier credential test set ``HUGGINGFACEHUB_API_TOKEN`` -- which this application
+    does not read -- and handed the value to the controller directly, so it proved the
+    scrubbing but not the configuration path. This test configures ``HF_TOKEN`` and uses
+    the real reader, so the value has to travel the whole way on its own.
+    """
+    secret = "hf_syntheticmarkertokenvalue00000"
+    for name in (*hosting_mode.GEMINI_KEY_NAMES, hosting_mode.HF_TOKEN_NAME):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(hosting_mode.HF_TOKEN_NAME, secret)
+    assert resources.secret_values() == [secret], (
+        "the configured token is not what the application reads"
+    )
+
+    quoted = "q" * 287 + secret + " while generating"
+    failure = llm_failure("503-unavailable.json").failure
+    error = LLMError(quoted, retryable=failure.retryable, failure=replace(failure, detail=quoted))
+    harness = build(doubles=Doubles(responses=[error]), hosted=True)
+    # The real reader, not a value handed in: this is the configuration path under test.
+    harness.controller.resources = replace(
+        harness.controller.resources, secret_values=resources.secret_values
+    )
+    offline["search"] = harness.doubles.search
+
+    result = harness.run()
+
+    assert result.requests_sent >= 1, "no request was made: nothing was sanitized"
+    assert result.status == "llm_error"
+    for surface, text in _surfaces(harness, result, secret).items():
+        assert secret not in text, f"the configured HF_TOKEN reached the {surface}"
+        assert secret[:8] not in text, f"a fragment of the HF_TOKEN reached the {surface}"
+
+
+def test_a_cache_eligible_shared_request_that_fails_leaves_the_shared_cache_empty(offline):
+    """A predefined suggested question, in hosted shared mode, with the approved settings:
+    exactly the request this deployment *would* cache. When the provider fails, the failed
+    report stays in this session and never reaches the cache other sessions read."""
+    failure = llm_failure("503-unavailable.json")
+    harness = build(doubles=Doubles(responses=[failure]), hosted=True)
+    offline["search"] = harness.doubles.search
+
+    # The request really is cache-eligible: it is a suggestion, on the shared key, with the
+    # approved settings. Nothing but the failure keeps it out of the cache.
+    assert harness.controller.cache_identity(SUGGESTION, harness.settings()) is not None
+
+    result = harness.run(SUGGESTION)
+
+    assert result.requests_sent >= 1, "the provider was never reached"
+    assert result.status == "llm_error", "the failure did not actually happen"
+    assert harness.store.load(result.key) is not None, "the failed report left this session"
+    assert len(harness.hosting.cache) == 0, "a failed report entered the shared cache"
+    # A second session asking the same question is not served the failure either.
+    other = build(hosted=True, hosting=harness.hosting)
+    offline["search"] = other.doubles.search
+    assert other.controller.serve_cached(SUGGESTION, other.settings()) is None
