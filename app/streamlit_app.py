@@ -511,7 +511,10 @@ def _offer_cached_reports() -> None:
     open: they make no Gemini request."""
     defaults = {
         **limits.APPROVED_SETTINGS,
-        "model": status.model,
+        # From the controller, which is the single authority on the model a request may
+        # name: a settings dict whose model disagreed with the configured one would be
+        # refused, and must never be used to look an identity up either.
+        "model": CONTROLLER.requested_model(LIVE),
         "key_source": access.key_source(LIVE, HOSTED),
     }
     available = []
@@ -629,7 +632,7 @@ else:
     )
     settings = {
         **settings,
-        "model": status.personal_model if personal else status.model,
+        "model": CONTROLLER.requested_model(mode),
         # Which key, never the key: also keeps shared and personal reports apart.
         "key_source": access.key_source(mode, HOSTED),
     }

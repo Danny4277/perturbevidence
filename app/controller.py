@@ -26,11 +26,11 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import Any, Protocol
 
 from app import access, diagnostics, hosting_mode, limits, report_store, terms, view_models
 from app.access import EXAMPLE, LIVE, LOCAL, PERSONAL  # noqa: F401  (re-exported for callers)
-from src.models.api_errors import redact
 from src.models.llm import GENERATION_DEADLINE_S, LLMError
 from src.pipelines import research_pipeline
 from src.pipelines.research_pipeline import PipelineConfig
@@ -78,6 +78,24 @@ MISMATCHED_KEY = (
     "The request key does not match this question, these settings and this prediction. "
     "It was not sent."
 )
+UNKNOWN_SETTINGS = (
+    "These are not generation settings this application accepts: {fields}. The request was "
+    "not sent."
+)
+BAD_SETTING = "{field} is not a valid value for a request on this deployment."
+MISMATCHED_MODEL = (
+    "This request names the model {claimed!r}, but {mode!r} generation on this deployment "
+    "uses {expected!r}. It was not sent."
+)
+NO_CONFIGURED_MODEL = "No model is configured for {mode!r} generation on this deployment."
+BAD_QUESTION = "A research question has to be text."
+
+#: Exactly the generation settings a request may carry. Anything else -- an unknown
+#: configuration field, or one of the names the request identity reserves for itself --
+#: is refused rather than ignored: ``view_models.request_key`` builds its payload from the
+#: question and these settings, so a settings field called ``q`` would otherwise displace
+#: the question and give two different questions one identity.
+REQUEST_SETTINGS = ("k", "fetch", "save", "model", "key_source")
 
 
 @dataclass(frozen=True)
@@ -97,6 +115,13 @@ class ResearchRequest:
     #: False when the visitor explicitly asked for a fresh report.
     use_cache: bool = True
 
+    def __post_init__(self) -> None:
+        # A read-only view, so the configuration a request is executed with can never be
+        # changed after it was validated and keyed. Without this a caller could validate a
+        # request and then edit its settings, and what ran would disagree with the identity
+        # the report is stored and cached under.
+        object.__setattr__(self, "settings", MappingProxyType(dict(self.settings)))
+
     @property
     def personal(self) -> bool:
         return self.mode == PERSONAL
@@ -107,7 +132,8 @@ class ResearchResult:
     """What happened, in terms the interface can render without knowing the policy.
 
     Never holds a credential, a provider instance or an unredacted exception: ``message``
-    has already been through ``api_errors.redact`` and ``access.scrub``, and ``failure``
+    has already been through ``access.safe_message`` -- known credentials removed first,
+    then ``api_errors.redact`` -- and ``failure``
     carries the classification and the allowlisted text only.
     """
 
@@ -312,6 +338,18 @@ class ResearchController:
         """The verified prediction digest every report this controller stores is bound to."""
         return self.selection.cache_digest()
 
+    def requested_model(self, mode: str) -> str | None:
+        """The model this deployment will actually ask for in ``mode``, or ``None``.
+
+        This is the single authority on the model: the provider is built from it, the
+        request settings must agree with it, and the cache identity records it. Before
+        this, the identity was built from ``settings["model"]`` while the provider was
+        built from the configured one, so a report written by one model could be cached
+        and served under another model's identity.
+        """
+        model = self.status.personal_model if mode == PERSONAL else self.status.model
+        return model if isinstance(model, str) and model.strip() else None
+
     def pipeline_config(self, settings: Mapping[str, Any]) -> PipelineConfig:
         return PipelineConfig(
             k=settings["k"],
@@ -344,7 +382,11 @@ class ResearchController:
             pipeline_config=config,
             embedding_model=self.status.index_model,
             index_version=self.resources.index_version(),
-            gemini_model=settings["model"],
+            # The model the provider will actually be asked for, never the one the request
+            # claims. The two must agree -- ``check_request`` refuses the request when they
+            # do not -- and recording the configured one keeps the identity true even if a
+            # caller reaches this directly.
+            gemini_model=self.requested_model(LIVE) or "",
         )
 
     def canonical_key(self, question: str, settings: Mapping[str, Any]) -> str:
@@ -367,11 +409,22 @@ class ResearchController:
 
         The key is derived here rather than supplied, so an interface cannot associate a
         report with a question, a configuration or a prediction other than its own.
+
+        A request that :meth:`check_request` refuses is built with **no key at all**: a
+        malformed question or an unsupported settings value must not be converted,
+        serialized or hashed, and a request with no key can neither be stored under an
+        existing report's key nor move its current pointer. :meth:`validate` then refuses
+        it with the reason, so the caller sees why rather than a traceback.
         """
+        settings = dict(settings)
+        safe = self.check_request(question, settings, mode) is None
         return ResearchRequest(
+            # Kept exactly as it arrived, even when it is not text: ``check_request``
+            # refuses it by type before anything serializes it, and saying so is more use
+            # than reporting an empty question that the caller never sent.
             question=question,
-            settings=dict(settings),
-            key=self.canonical_key(question, settings),
+            settings=settings,
+            key=self.canonical_key(question, settings) if safe else "",
             mode=mode,
             use_cache=use_cache,
         )
@@ -386,8 +439,14 @@ class ResearchController:
         cannot be handed in, so a report about one experiment can never be stored under
         another experiment's digest and shown under its banner.
 
+        A request this controller would refuse is not served either: the same validation
+        contract runs first, so a malformed or contradictory request cannot reach the cache,
+        be keyed, or be stored in this session through the public cache path.
+
         No slot, no budget, no session allowance: a cache hit sends nothing.
         """
+        if self.check_request(question, settings, LIVE) is not None:
+            return None
         identity = self.cache_identity(question, settings)
         return self._serve_identity(identity, self.canonical_key(question, settings))
 
@@ -489,72 +548,115 @@ class ResearchController:
 
     # -- what this controller will act on ---------------------------------------------
 
-    def validate(self, request: ResearchRequest) -> ResearchResult | None:
-        """Why this request cannot be acted on at all, or ``None`` when it can.
+    def check_request(
+        self,
+        question: Any,
+        settings: Mapping[str, Any],
+        mode: str,
+        key: str | None = None,
+    ) -> ResearchResult | None:
+        """The one authoritative request contract, or ``None`` when a request satisfies it.
 
-        Every check here is one the interface also makes — a validated mode parameter, a
-        form that cannot submit an empty question, settings passed through
-        ``hosting_mode.enforce_settings`` — but the controller is callable on its own and
-        does not rely on the interface having made them.
+        Everything that decides whether a request may be acted on is here, and both the
+        interface and the controller go through it: :meth:`build_request` keys a request
+        only if this accepts it, :meth:`validate` is this check plus the key comparison, and
+        :meth:`serve_cached` runs it before touching the cache. So no public path can
+        convert, serialize, cache, build a provider for, retrieve for, charge for or store
+        a request this contract refuses.
+
+        The checks are made on the values as they arrive, before any conversion. An ``int``
+        standing in for a boolean, a ``float`` standing in for ``k``, a non-finite number, a
+        question that is not text and an unknown or reserved settings field are each refused
+        here rather than coerced, dropped, or left to raise further down.
         """
-        if request.mode not in GENERATING:
+        if mode not in GENERATING:
             # Never fall through to shared generation for an unrecognised mode: a mode that
             # is not personal would otherwise be served by the server's own key.
+            return self._refuse(key, UNKNOWN_MODE.format(mode=mode))
+        if not isinstance(question, str):
+            return self._refuse(key, BAD_QUESTION)
+        if not question.strip():
             return ResearchResult(
                 kind=REFUSED,
-                key=request.key,
-                message=UNKNOWN_MODE.format(mode=request.mode),
-                icon=":material/block:",
-            )
-        if not request.question.strip():
-            return ResearchResult(
-                kind=REFUSED,
-                key=request.key,
+                key=key,
                 message=EMPTY_QUESTION,
                 icon=":material/help:",
                 severity="warning",
             )
-        too_long = self.question_too_long(request.question)
+        too_long = self.question_too_long(question)
         if too_long is not None:
-            return ResearchResult(kind=REFUSED, key=request.key, notice=too_long)
-        settings = request.settings
-        missing = [
-            name for name in ("k", "fetch", "save", "model", "key_source") if name not in settings
-        ]
+            return ResearchResult(kind=REFUSED, key=key, notice=too_long)
+
+        missing = [name for name in REQUEST_SETTINGS if name not in settings]
         if missing:
-            return ResearchResult(
-                kind=REFUSED,
-                key=request.key,
-                message=INCOMPLETE_SETTINGS.format(missing=", ".join(missing)),
-                icon=":material/block:",
+            return self._refuse(key, INCOMPLETE_SETTINGS.format(missing=", ".join(missing)))
+        unknown = sorted(set(settings) - set(REQUEST_SETTINGS))
+        if unknown:
+            return self._refuse(key, UNKNOWN_SETTINGS.format(fields=", ".join(unknown)))
+
+        # Types first, and exactly: ``True`` is an ``int`` in Python and ``1`` is not a
+        # boolean, so each is checked for what it actually is.
+        k = settings["k"]
+        if isinstance(k, bool) or not isinstance(k, int):
+            return self._refuse(key, BAD_SETTING.format(field="k"))
+        if not hosting_mode.K_MIN <= k <= hosting_mode.K_MAX:
+            return self._refuse(key, BAD_SETTING.format(field="k"))
+        for flag in ("fetch", "save"):
+            if not isinstance(settings[flag], bool):
+                return self._refuse(key, BAD_SETTING.format(field=flag))
+
+        # The model: a nonempty string, and the one this deployment will actually request.
+        expected_model = self.requested_model(mode)
+        if expected_model is None:
+            return self._refuse(key, NO_CONFIGURED_MODEL.format(mode=mode))
+        claimed = settings["model"]
+        if not isinstance(claimed, str) or not claimed.strip():
+            return self._refuse(key, BAD_SETTING.format(field="model"))
+        if claimed != expected_model:
+            return self._refuse(
+                key,
+                MISMATCHED_MODEL.format(claimed=claimed, mode=mode, expected=expected_model),
             )
+
         # The recorded provenance must describe the key that will actually be used. A
         # shared request that claimed "personal" would write a visitor's provenance onto a
         # report written with the server's key.
-        expected = access.key_source(request.mode, self.policy.hosted)
+        expected = access.key_source(mode, self.policy.hosted)
         if settings["key_source"] != expected:
-            return ResearchResult(
-                kind=REFUSED,
-                key=request.key,
-                message=MISMATCHED_KEY_SOURCE.format(
-                    claimed=settings["key_source"], mode=request.mode, expected=expected
+            return self._refuse(
+                key,
+                MISMATCHED_KEY_SOURCE.format(
+                    claimed=settings["key_source"], mode=mode, expected=expected
                 ),
-                icon=":material/block:",
             )
-        # k in range, search on and saving off where this deployment requires it.
+        # Search on and saving off where this deployment requires it. ``k`` is already
+        # known to be an in-range integer, so this cannot coerce anything.
         enforced = hosting_mode.enforce_settings(
             settings, self.policy.hosted or self.status.runtime
         )
-        differing = sorted(k for k in ("k", "fetch", "save") if enforced[k] != settings[k])
+        differing = sorted(
+            name for name in ("k", "fetch", "save") if enforced[name] != settings[name]
+        )
         if differing:
-            return ResearchResult(
-                kind=REFUSED,
-                key=request.key,
-                message=UNENFORCED_SETTINGS.format(fields=", ".join(differing)),
-                icon=":material/block:",
-            )
+            return self._refuse(key, UNENFORCED_SETTINGS.format(fields=", ".join(differing)))
+        return None
+
+    def _refuse(self, key: str | None, message: str) -> ResearchResult:
+        return ResearchResult(kind=REFUSED, key=key, message=message, icon=":material/block:")
+
+    def validate(self, request: ResearchRequest) -> ResearchResult | None:
+        """Why this request cannot be acted on at all, or ``None`` when it can.
+
+        Every check here is one the interface also makes -- a validated mode parameter, a
+        form that cannot submit an empty question, settings passed through
+        ``hosting_mode.enforce_settings`` -- but the controller is callable on its own and
+        does not rely on the interface having made them.
+        """
+        problem = self.check_request(request.question, request.settings, request.mode, request.key)
+        if problem is not None:
+            return problem
         # The key must be the one this question, these settings and this prediction give.
-        if request.key != self.canonical_key(request.question, settings):
+        if request.key != self.canonical_key(request.question, request.settings):
             return ResearchResult(
                 kind=REFUSED,
                 key=request.key,
@@ -737,13 +839,20 @@ class ResearchController:
             return _with(result, rerun=True)
         return result
 
+    def _secrets(self, secret: str | None) -> tuple[str | None, ...]:
+        """Every credential this process holds, plus this session's own key if it has one."""
+        # The server's own key and the Hugging Face token, then this session's own key.
+        return (*self.resources.secret_values(), secret)
+
     def _safe(self, e: BaseException, secret: str | None) -> str:
-        """A message built from an exception, with every credential removed."""
-        return access.scrub_all(
-            redact(e, 300),
-            # The server's own key and the Hugging Face token, then this session's own key.
-            (*self.resources.secret_values(), secret),
-        )
+        """A message built from an exception, with every credential removed.
+
+        ``access.safe_message`` replaces the known values **before** the text is collapsed
+        and truncated. Redacting first, as this did, could cut a credential at the length
+        bound and leave its first characters behind, where replacing the whole value no
+        longer matches them.
+        """
+        return access.safe_message(e, self._secrets(secret))
 
     def _generate(
         self,
@@ -793,13 +902,19 @@ class ResearchController:
             ), None
         except Exception as e:  # missing packages, gated model access, network, memory
             model_id = status.index_model or "the embedding model"
+            # This session's own key goes in with the rest: ``resource_problem`` replaces
+            # every value it is given before it truncates, so a personal key quoted by a
+            # resource failure cannot be cut in half and leave a fragment behind.
             message = hosting_mode.resource_problem(
-                e, model_id, self.resources.secret_values(), hosted=self.policy.hosted
+                e,
+                model_id,
+                [s for s in self._secrets(secret) if s],
+                hosted=self.policy.hosted,
             )
             return ResearchResult(
                 kind=FAILED,
                 key=request.key,
-                message=access.scrub(message, secret),
+                message=access.scrub_all(message, self._secrets(secret)),
                 icon=":material/cloud_off:",
             ), None
 
@@ -837,7 +952,12 @@ class ResearchController:
         meter.finish(report.status)
         llm.forget()
         if report.generation is not None and report.generation.error:
-            report.generation.error = access.scrub(report.generation.error, secret)
+            # Already sanitized at the provider boundary, where it has to be: the pipeline
+            # copies this text into the report's summary. Kept as a second, cheap pass over
+            # every credential this process holds rather than this session's key alone.
+            report.generation.error = access.scrub_all(
+                report.generation.error, self._secrets(secret)
+            )
         ok = report.status in ("complete", "insufficient_evidence")
         sink.finish(report.status, ok=ok)
         out = ResearchResult(kind=GENERATED, report=report, key=request.key, requests_sent=sent[0])

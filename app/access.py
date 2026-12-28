@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.content import REPO_URL
-from src.models.api_errors import ApiFailure
+from src.models.api_errors import ApiFailure, redact
 from src.models.llm import LLMError, LLMResponse
 
 ENV_HOSTED = "BIOCOPILOT_HOSTED"
@@ -658,6 +658,46 @@ def scrub_all(text: str, secrets: Iterable[str | None]) -> str:
     return text
 
 
+#: The shortest leading run of a credential that a boundary treats as a real fragment.
+#: Shorter than this a tail is indistinguishable from ordinary text.
+MIN_FRAGMENT = 8
+
+
+def split_credential(
+    text: str, secrets: Iterable[str | None], min_fragment: int = MIN_FRAGMENT
+) -> bool:
+    """Whether ``text`` looks like it was cut through one of ``secrets``.
+
+    ``api_errors.redact`` truncates at a character count, so a credential that straddles
+    the cut leaves its first characters behind and a later replacement of the whole value
+    can no longer find them. Truncation only ever removes a suffix, so the surviving
+    fragment is always at the very end of the text: this asks whether the text ends with a
+    proper prefix of a credential this process holds. It inspects only known values -- it
+    is not a pattern, and it never looks at the rest of the text.
+    """
+    stripped = text.rstrip("\u2026").rstrip()
+    for secret in secrets:
+        if not secret or len(secret) < min_fragment:
+            continue
+        for n in range(len(secret) - 1, min_fragment - 1, -1):
+            if stripped.endswith(secret[:n]):
+                return True
+    return False
+
+
+def safe_message(text: Any, secrets: Iterable[str | None], limit: int = 300) -> str:
+    """One bounded message built from untrusted text, with every known credential gone.
+
+    The order matters and is the point of this helper: the known values are replaced
+    **before** whitespace is collapsed and the text is truncated, so a credential can
+    never be cut in half and leave a visible prefix that no later replacement can match.
+    ``api_errors.redact`` then applies the existing generic, shape-based defence and the
+    length bound to what is left.
+    """
+    kept = tuple(secrets)
+    return scrub_all(redact(scrub_all(" ".join(str(text).split()), kept), limit), kept)
+
+
 class FailureRecorder:
     """Wraps a provider for one request and keeps the classification of its failure.
 
@@ -718,6 +758,43 @@ class FailureRecorder:
         """``text`` with every credential this request can see replaced."""
         return scrub_all(text, self._secrets)
 
+    def sanitize_failure(self, failure: ApiFailure) -> ApiFailure:
+        """``failure`` with every field that can carry upstream text sanitized.
+
+        ``message`` is allowlisted and ``detail`` is a deliberate local diagnostic, but
+        ``reason`` and ``quota_id`` are copied from the error envelope, so a credential
+        quoted in either is kept in this session's failure record. ``repr`` hides
+        ``detail``, which is why each field is replaced by name rather than by inspecting
+        the printed object.
+
+        The classification, the retryability, the reset time and every other decision this
+        failure already carries are untouched: only known credential values are removed.
+        """
+        return replace(
+            failure,
+            message=self.sanitize(failure.message),
+            detail=self.sanitize_detail(failure.detail),
+            reason=self.sanitize(failure.reason) if failure.reason else failure.reason,
+            quota_id=self.sanitize(failure.quota_id) if failure.quota_id else failure.quota_id,
+        )
+
+    def sanitize_detail(self, detail: str | None) -> str | None:
+        """The optional raw diagnostic, or ``None`` when it cannot be shown to be safe.
+
+        ``detail`` reaches this boundary already redacted and truncated upstream, so a
+        credential that straddled that cut has left a fragment no replacement of the whole
+        value can remove. This application cannot repair such a diagnostic, so where one
+        is detected it drops the field rather than keep a partial credential: ``detail``
+        is optional, never rendered and never written to a report, and the
+        classification it belongs to is preserved in full.
+        """
+        if not detail:
+            return detail
+        cleaned = self.sanitize(detail)
+        if split_credential(cleaned, self._secrets):
+            return None
+        return cleaned
+
     def generate_json(self, **kwargs: Any) -> LLMResponse:
         if self._before_attempt is not None:
             kwargs["before_attempt"] = self._before_attempt
@@ -733,11 +810,7 @@ class FailureRecorder:
                 self.hosting_limit = reason
             failure = e.failure
             if failure is not None:
-                failure = replace(
-                    failure,
-                    message=self.sanitize(failure.message),
-                    detail=self.sanitize(failure.detail) if failure.detail else failure.detail,
-                )
+                failure = self.sanitize_failure(failure)
             self.failure = failure
             self.error_message = self.sanitize(str(e))
             # Sanitize the exception **itself** before it travels any further. The research
