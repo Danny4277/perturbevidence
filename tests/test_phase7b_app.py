@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,7 @@ from tests.test_phase7b_characterization import (  # noqa: E402,F401  (fixtures)
     registry,
     shown,
 )
+from tests.test_research_controller import llm_failure  # noqa: E402
 
 #: Shaped like a Gemini key, but fabricated and used only against offline doubles.
 FAKE_KEY = "AIza" + "FAKEfake" * 4 + "00"
@@ -65,15 +67,27 @@ def views_json(at, mode: str = "live") -> str:
 
 
 def exports(at, mode: str = "live") -> str:
-    """Both download payloads, built exactly as the download buttons build them."""
+    """Both download payloads, built exactly as the download buttons build them.
+
+    **The mode matters.** A caller that leaves it at the default while the report is in
+    the personal mode gets no report at all, and an empty string contains no credential,
+    so a sanitization test would pass without having inspected anything. This refuses to
+    return an empty payload instead: a surface that does not exist is a broken test, not
+    a clean one.
+    """
     from app import views
 
     key = at.session_state["current"].get(mode)
-    if key is None:
-        return ""
+    assert key is not None, (
+        f"no current report in the {mode!r} mode: there is nothing to export, and an "
+        f"empty export is not evidence of anything"
+    )
     report = at.session_state["reports"][key]
     served = at.session_state["served"].get(key)
-    return "\n".join([views.export_markdown(report, "", served), views.export_json(report, served)])
+    payloads = [views.export_markdown(report, "", served), views.export_json(report, served)]
+    assert all(p.strip() for p in payloads), f"an export in the {mode!r} mode came out empty"
+    json.loads(payloads[1])  # parseable, so what is compared below is real content
+    return "\n".join(payloads)
 
 
 # ------------------------------------------------------------- 1. reports reach the page
@@ -283,15 +297,24 @@ def test_a_personal_key_never_crosses_sessions(doubles):
 
 
 def _surfaces(at, mode, caplog, capsys) -> list[str]:
-    return [
+    """Every surface a credential could reach, for the report on show in ``mode``.
+
+    The exports are included only when a report exists to export. An unexpected exception
+    is refused by the controller before any report is stored, so on that path there is no
+    export at all -- and an empty export is never evidence of sanitization, so the
+    caller's own assertion that no report was stored is what covers it.
+    """
+    out = [
         page_text(at),
-        exports(at, mode),
         repr(at.session_state["reports"]),
         repr(at.session_state["failures"]),
         repr(at.session_state["served"]),
         caplog.text,
         capsys.readouterr().out,
     ]
+    if at.session_state["current"].get(mode) is not None:
+        out.append(exports(at, mode))
+    return out
 
 
 def test_a_personal_key_quoted_by_a_failure_reaches_no_visible_surface(doubles, caplog, capsys):
@@ -301,6 +324,11 @@ def test_a_personal_key_quoted_by_a_failure_reaches_no_visible_surface(doubles, 
     enter_key(at)
     ask(at)
 
+    # An unexpected exception is the controller's backstop: it refuses before a report
+    # exists, so there is deliberately nothing to export here. The typed-failure path,
+    # where a report and both exports really are produced, is covered by
+    # ``test_a_typed_provider_failure_leaks_no_personal_key_through_the_app``.
+    assert at.session_state["reports"] == {}, "the backstop stored a report"
     for surface in _surfaces(at, "personal", caplog, capsys):
         assert FAKE_KEY not in surface, "a personal key reached a visible surface"
 
@@ -327,7 +355,9 @@ def test_the_session_never_stores_a_personal_key_in_a_report_or_a_failure(double
 
     assert FAKE_KEY not in repr(at.session_state["reports"])
     assert FAKE_KEY not in repr(at.session_state["report_digest"])
-    assert FAKE_KEY not in exports(at)
+    # The personal mode, named: with the default this inspected the live mode, where
+    # there is no report, and an empty string contains no key whatever happened.
+    assert FAKE_KEY not in exports(at, "personal")
     assert FAKE_KEY not in page_text(at)
 
 
@@ -375,3 +405,63 @@ def test_every_outcome_kind_the_interface_renders_is_one_the_controller_defines(
         "refused",
         "failed",
     }
+
+
+def test_a_typed_provider_failure_leaks_no_personal_key_through_the_app(doubles, caplog, capsys):
+    """Finding 1, through the running application. A typed ``LLMError`` is the path the
+    existing tests missed: the pipeline catches it, copies its text into
+    ``generation.error`` **and** into the report's summary, and the summary reaches the
+    page and both exports. A ``RuntimeError`` hits the controller's backstop instead.
+    """
+    failure = llm_failure("503-unavailable.json").failure
+    quoted = f"the upstream said: key={FAKE_KEY}"
+    doubles.responses = [LLMError(quoted, retryable=True, failure=replace(failure, message=quoted))]
+    at = app("personal")
+    enter_key(at)
+    ask(at)
+
+    key = at.session_state["current"]["personal"]
+    report = at.session_state["reports"][key]
+    assert doubles.personal, "no personal provider was built: nothing was sanitized"
+    assert report.status == "llm_error"
+    assert at.session_state["failures"].get(key) is not None, "no failure was recorded"
+    # The exports are real: nonempty, parseable, and they carry the failed report.
+    payload = exports(at, "personal")
+    assert report.summary and report.summary in payload
+
+    for surface in _surfaces(at, "personal", caplog, capsys):
+        assert FAKE_KEY not in surface, "a personal key reached a visible surface"
+
+
+def test_a_typed_provider_failure_leaks_no_server_key_through_the_app(
+    doubles, monkeypatch, caplog, capsys
+):
+    """Finding 1, the server's own credential on the same typed path."""
+    monkeypatch.setenv("GEMINI_API_KEY", ODD_SECRET)
+    resources.hosting.clear()
+    assert ODD_SECRET in resources.secret_values()
+    failure = llm_failure("503-unavailable.json").failure
+    quoted = f"the upstream said: key={ODD_SECRET}"
+    doubles.responses = [LLMError(quoted, retryable=True, failure=replace(failure, message=quoted))]
+    at = app("live")
+    ask(at)
+
+    key = at.session_state["current"]["live"]
+    assert at.session_state["reports"][key].status == "llm_error"
+    assert exports(at, "live").strip()
+
+    for surface in _surfaces(at, "live", caplog, capsys):
+        assert ODD_SECRET not in surface, "the server's own key reached a visible surface"
+
+
+def test_a_failed_report_never_enters_the_cache_other_sessions_read(doubles):
+    """Finding 1's containment half, asserted through the application."""
+    failure = llm_failure("503-unavailable.json").failure
+    quoted = f"the upstream said: key={FAKE_KEY}"
+    doubles.responses = [LLMError(quoted, retryable=True, failure=replace(failure, message=quoted))]
+    at = app("personal")
+    enter_key(at)
+    ask(at)
+
+    assert at.session_state["reports"], "no report was produced"
+    assert len(resources.hosting().cache) == 0, "a failed report entered the shared cache"

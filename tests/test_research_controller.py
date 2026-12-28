@@ -11,8 +11,11 @@ offline doubles, and the credentials are deliberately fake markers.
 
 from __future__ import annotations
 
+import json
 import sys
 import types
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -21,11 +24,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app import access, content, controller, hosting_mode, limits, report_store, terms  # noqa: E402
+from app import views as views_exports  # noqa: E402
 from app.access import LIVE, PERSONAL, PersonalKey  # noqa: E402
 from src.models.api_errors import classify  # noqa: E402
 from src.models.embeddings import HashingEmbedder  # noqa: E402
 from src.models.llm import LLMError, MockLLMProvider  # noqa: E402
+from src.pipelines import research_pipeline  # noqa: E402
+from src.pipelines.prediction_artifacts import PredictionRegistry  # noqa: E402
 from src.pipelines.prediction_selection import REFERENCE_ID, select_prediction  # noqa: E402
+from tests import imported_doubles  # noqa: E402
 from tests.test_api_errors import APIError, load  # noqa: E402
 from tests.test_phase6b_app import CORPUS, _responder  # noqa: E402
 
@@ -54,25 +61,37 @@ def llm_failure(name: str) -> LLMError:
 
 
 class Recorder(MockLLMProvider):
-    """A mock provider that also records the deadline it was handed, and closes."""
+    """A mock provider that also records the deadline it was handed, and closes.
 
-    def __init__(self, **kw) -> None:
+    ``returns_model`` makes it report a model identity other than the one it was asked
+    for, which is what a real provider does when a name is an alias for a dated build. It
+    changes only ``LLMResponse.model_version``, never the model requested.
+    """
+
+    def __init__(self, returns_model: str | None = None, **kw) -> None:
         super().__init__(**kw)
+        self.returns_model = returns_model
         self.closed = 0
         self.deadlines: list[float | None] = []
 
     def generate_json(self, **kwargs):
         self.deadlines.append(kwargs.get("deadline"))
-        return super().generate_json(**kwargs)
+        response = super().generate_json(**kwargs)
+        if self.returns_model is not None:
+            response = replace(response, model_version=self.returns_model)
+        return response
 
     def close(self) -> None:
         self.closed += 1
 
 
 class Doubles:
-    def __init__(self, responder=None, responses=None, papers=CORPUS) -> None:
+    def __init__(self, responder=None, responses=None, papers=CORPUS, returns_model=None) -> None:
         self.responder = responder or _responder
         self.responses = responses
+        #: The model identity the provider reports back, when it is to differ from the one
+        #: requested -- a server-side alias or a silent upgrade, as a real provider may do.
+        self.returns_model = returns_model
         self.papers = list(papers)
         self.shared: list[Recorder] = []
         self.personal: list[Recorder] = []
@@ -81,9 +100,10 @@ class Doubles:
         self.embedder_error: BaseException | None = None
 
     def _make(self) -> Recorder:
+        extra = {"returns_model": self.returns_model}
         if self.responses is not None:
-            return Recorder(responses=list(self.responses))
-        return Recorder(responder=self.responder)
+            return Recorder(responses=list(self.responses), **extra)
+        return Recorder(responder=self.responder, **extra)
 
     def provider(self, name, model) -> Recorder:
         if self.provider_error is not None:
@@ -178,17 +198,26 @@ class Harness:
         self.meters = meters
 
     def settings(self, **over) -> dict:
-        s = {**limits.APPROVED_SETTINGS, "model": "gemini-test", "key_source": "shared"}
+        s = {
+            **limits.APPROVED_SETTINGS,
+            "model": "gemini-test",
+            "key_source": access.key_source(LIVE, self.controller.policy.hosted),
+        }
         s.update(over)
         return s
 
-    def request(self, question=QUESTION, *, mode=LIVE, use_cache=True, **over):
+    def settings_for(self, mode: str, **over) -> dict:
+        """The settings a request in ``mode`` must carry on this deployment."""
         settings = self.settings(**over)
-        if mode == PERSONAL:
-            settings["key_source"] = "personal"
-        key = f"key-{hash((question, mode, tuple(sorted(settings.items())))) & 0xFFFFFF:06x}"
-        return controller.ResearchRequest(
-            question=question, settings=settings, key=key, mode=mode, use_cache=use_cache
+        settings["key_source"] = access.key_source(mode, self.controller.policy.hosted)
+        return settings
+
+    def request(self, question=QUESTION, *, mode=LIVE, use_cache=True, **over):
+        """Built through the controller, so the key is the canonical one for this
+        question, these settings and this prediction. A hand-made key is refused, which
+        ``test_a_request_key_that_is_not_the_canonical_one_is_refused`` covers."""
+        return self.controller.build_request(
+            question, self.settings_for(mode, **over), mode, use_cache=use_cache
         )
 
     def run(self, question=QUESTION, *, mode=LIVE, use_cache=True, sink=None, **over):
@@ -210,6 +239,7 @@ def build(
     deadline_s: float | None = 420.0,
     hosting=None,
     state: dict | None = None,
+    secrets: tuple[str, ...] = ("the-servers-own-key-also-fake",),
     **config,
 ) -> Harness:
     d = doubles or Doubles()
@@ -245,7 +275,7 @@ def build(
             personal_provider=d.personal_provider,
             embedder=d.embedder,
             index=d.index,
-            secret_values=lambda: ["the-servers-own-key-also-fake"],
+            secret_values=lambda: list(secrets),
             index_version=lambda: "test-index-v1",
         ),
         policy=controller.Policy(
@@ -362,12 +392,11 @@ def test_a_provider_failure_is_kept_as_a_sanitized_failure_record(offline):
     assert result.status == "llm_error"
     assert result.failure is not None
     assert result.failure.failure.kind == "server"
-    assert harness.store.failure(result.key) is result.failure
+    assert harness.store.load(result.key).failure is result.failure
     assert harness.store.load(result.key) is not None, "the error report stays in the session"
 
 
 def test_a_pipeline_exception_releases_the_slot_and_sanitizes_the_message(h, monkeypatch):
-    from src.pipelines import research_pipeline
 
     def crash(*a, **k):
         raise KeyError(f"lost {ODD_SECRET} and the-servers-own-key-also-fake")
@@ -405,19 +434,23 @@ def test_a_shared_cache_hit_builds_no_provider_and_spends_no_budget(offline):
     assert second.doubles.providers == [], "a cached report built a provider"
     assert second.hosting.budget.used == spent, "a cached report spent daily budget"
     assert second.state["shared_reports_used"] == 0, "a cached report used the allowance"
-    assert second.store.serving(result.key) is not None
+    assert second.store.load(result.key).serving is not None
     assert second.sink.started == 0, "a cached report opened a progress box"
 
 
-def test_an_unapproved_request_is_not_cacheable_at_all(h):
+def test_an_unapproved_request_is_not_cacheable_at_all(offline):
+    h = hosted_harness(offline)  # only a hosted deployment has a shared key to cache for
     assert h.controller.cache_identity(SUGGESTION, h.settings()) is not None
     # Not a predefined suggestion.
     assert h.controller.cache_identity(QUESTION, h.settings()) is None
     # Not the approved settings.
     assert h.controller.cache_identity(SUGGESTION, h.settings(k=7)) is None
     assert h.controller.cache_identity(SUGGESTION, h.settings(save=True)) is None
-    # Not the shared key.
+    # Not the shared key: a visitor's own key, and a local install's environment key.
     assert h.controller.cache_identity(SUGGESTION, h.settings(key_source="personal")) is None
+    assert (
+        h.controller.cache_identity(SUGGESTION, h.settings(key_source="local_environment")) is None
+    )
 
 
 def test_a_cache_filled_while_waiting_for_the_slot_prevents_a_second_generation(offline):
@@ -729,8 +762,6 @@ def test_a_secret_quoted_by_an_exception_never_reaches_the_result(offline, secre
     harness = build(personal_key=secret)
     offline["search"] = harness.doubles.search
 
-    from src.pipelines import research_pipeline
-
     def crash(*a, **k):
         raise RuntimeError(f"the provider said: {secret}")
 
@@ -777,3 +808,484 @@ def test_the_controller_imports_without_streamlit():
     finally:
         sys.meta_path.remove(Block) if Block in sys.meta_path else sys.meta_path.pop(0)
     assert blocked == []
+
+
+# ------------------------------------------- F. the corrections of the Phase 7B review
+
+
+@pytest.fixture
+def other_selection(tmp_path, monkeypatch):
+    """A second, independently constructed selection: an imported artifact in a different
+    cell line, so its prediction digest differs from the reference's.
+
+    Built in a temporary directory from ``tests/imported_doubles``; nothing is committed
+    and no real artifact is read.
+    """
+    registry = PredictionRegistry(tmp_path)
+    folder = imported_doubles.BUILDERS["import_double_b"](tmp_path)
+    entry = registry.register(folder, registered_utc="2026-12-18T00:00:00Z")
+    monkeypatch.setenv("BIOCOPILOT_REGISTRY", str(tmp_path))
+    return select_prediction(entry.prediction_id, registry_root=tmp_path)
+
+
+def _surfaces(harness, result, marker: str) -> dict[str, str]:
+    """Every representation a credential could reach, for one generated report."""
+    report = result.report
+    stored = harness.store.load(result.key)
+    assert stored is not None, "there is no stored report to inspect"
+    markdown = views_exports.export_markdown(report)
+    payload = views_exports.export_json(report)
+    assert markdown.strip(), "the Markdown export is empty: that is not sanitization"
+    assert payload.strip(), "the JSON export is empty: that is not sanitization"
+    json.loads(payload)  # parseable, so the comparison below is of real content
+    failure = stored.failure
+    classified = None if failure is None else failure.failure
+    return {
+        "summary": report.summary or "",
+        "generation.error": report.generation.error or "",
+        "failure record": "" if failure is None else (failure.message or ""),
+        "classified failure": (
+            ""
+            if classified is None
+            else f"{classified.message or ''} {getattr(classified, 'detail', '') or ''}"
+        ),
+        "result message": result.message or "",
+        "markdown export": markdown,
+        "json export": payload,
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "fixture"),
+    [
+        ("a classified provider failure", "503-unavailable.json"),
+        ("a rejected key", "400-api-key-invalid.json"),
+        ("an unclassified provider failure", None),
+    ],
+)
+@pytest.mark.parametrize("secret", [FAKE_KEY, ODD_SECRET], ids=["key-shaped", "formatless"])
+def test_no_credential_reaches_any_report_surface(offline, name, fixture, secret, capsys):
+    """Finding 1. A provider error quoting a credential must not reach a report, an export
+    or any other representation, whatever the error's shape and whatever the key's.
+
+    A typed ``LLMError`` is the path this covers: the pipeline catches it, copies its text
+    into ``generation.error`` **and** interpolates it into the report's summary, and both
+    flow into the exports and the page. An unexpected exception hits the controller's own
+    backstop instead, which ``test_an_unexpected_pipeline_error_is_reported_safely``
+    covers; both are checked here so neither can regress alone.
+    """
+    quoted = f"request rejected for key={secret} (see the provider's docs)"
+    if fixture is None:
+        error = LLMError(quoted, retryable=False)
+    else:
+        failure = llm_failure(fixture).failure
+        error = LLMError(
+            quoted, retryable=failure.retryable, failure=replace(failure, message=quoted)
+        )
+    harness = build(doubles=Doubles(responses=[error]), personal_key=secret, hosted=True)
+    offline["search"] = harness.doubles.search
+
+    result = harness.run(mode=PERSONAL)
+
+    # The provider was really reached, so this is not a vacuous pass.
+    assert result.requests_sent >= 1, "no request was made: nothing was sanitized"
+    assert harness.doubles.personal, "no personal provider was built"
+    assert result.status == "llm_error"
+    assert harness.store.load(result.key) is not None, "no failed report was stored"
+    for surface, text in _surfaces(harness, result, secret).items():
+        assert secret not in text, f"the credential reached the {surface} ({name})"
+    captured = capsys.readouterr()
+    assert secret not in captured.out and secret not in captured.err, (
+        "the credential reached stdout or stderr"
+    )
+    # A failed report never enters the cache other sessions read.
+    assert len(harness.hosting.cache) == 0, "a failed report entered the shared cache"
+
+
+@pytest.mark.parametrize("variable", ["GEMINI_API_KEY", "HUGGINGFACEHUB_API_TOKEN"])
+def test_no_server_credential_reaches_any_report_surface(offline, monkeypatch, variable):
+    """Finding 1, the other credential scopes: the server's own Gemini key and the Hugging
+    Face token are scrubbed at the same boundary as a visitor's own key."""
+    secret = "sk-server-side-synthetic-marker-0000"
+    monkeypatch.setenv(variable, secret)
+    quoted = f"request rejected for key={secret}"
+    failure = llm_failure("503-unavailable.json").failure
+    error = LLMError(quoted, retryable=True, failure=replace(failure, message=quoted))
+    harness = build(doubles=Doubles(responses=[error]), hosted=True, secrets=(secret,))
+    offline["search"] = harness.doubles.search
+
+    result = harness.run()
+
+    assert result.requests_sent >= 1
+    assert result.status == "llm_error"
+    for surface, text in _surfaces(harness, result, secret).items():
+        assert secret not in text, f"the {variable} value reached the {surface}"
+
+
+def test_a_classified_failures_own_details_survive_sanitization(offline):
+    """Finding 1 must not cost the failure classification. Sanitizing replaces credential
+    values only; the kind, the retryability, the reason and the reset information stay."""
+    secret = FAKE_KEY
+    failure = llm_failure("429-daily-quota-failure.json").failure
+    quoted = f"{failure.message} (key={secret})"
+    error = LLMError(quoted, retryable=failure.retryable, failure=replace(failure, message=quoted))
+    harness = build(doubles=Doubles(responses=[error]), personal_key=secret, hosted=True)
+    offline["search"] = harness.doubles.search
+
+    result = harness.run(mode=PERSONAL)
+
+    assert result.failure is not None
+    assert result.failure.failure.kind == failure.kind
+    assert result.failure.failure.retryable == failure.retryable
+    assert result.failure.failure.resets_at == failure.resets_at
+    assert secret not in result.failure.failure.message
+    # The classification is what sets the personal pause, so it still works.
+    assert access.active_pause(harness.state["pauses"], access.PERSONAL_SCOPE) is not None
+
+
+def test_sanitization_leaves_legitimate_identifiers_and_hashes_alone(offline):
+    """Finding 1 is a replacement of known credential values, never a pattern, so a
+    report's own identifiers, digests and scientific content are untouched."""
+    harness = build(hosted=True, secrets=("sk-server-side-synthetic-marker-0000",))
+    offline["search"] = harness.doubles.search
+
+    result = harness.run()
+
+    payload = views_exports.export_json(result.report)
+    # A 64-character hex digest is exactly the kind of string a pattern-based scrubber
+    # would mangle. It survives intact, character for character.
+    digest = result.report.generation.prompt_sha256
+    assert len(digest) == 64 and digest in payload, "a prompt digest was altered"
+    for item in result.report.evidence:
+        assert item.key in payload, "an evidence identifier was altered"
+
+
+# --- finding 2: report identity and replacement semantics
+
+
+def test_a_cached_report_cannot_be_served_under_another_predictions_digest(
+    offline, other_selection
+):
+    """Finding 2A. The cache identity is derived from the controller's own verified
+    selection, so a report about one experiment can never be stored under another
+    experiment's digest and shown under its banner."""
+    a = build(hosted=True)
+    offline["search"] = a.doubles.search
+    made = a.run(SUGGESTION)
+    assert made.kind == controller.GENERATED and len(a.hosting.cache) == 1
+
+    # A second, independently constructed selection: a different biological context, and
+    # therefore a different prediction digest.
+    b = build(hosted=True, selection=other_selection, hosting=a.hosting)
+    offline["search"] = b.doubles.search
+    assert b.controller.digest != a.controller.digest, "the two selections must differ"
+
+    served = b.controller.serve_cached(SUGGESTION, b.settings())
+
+    assert served is None, "another prediction's cached report was served"
+    assert b.store.list() == [], "a report about another prediction was stored"
+    assert b.store.current_key(LIVE) is None, "a pointer to another prediction was created"
+    assert b.doubles.providers == [], "a provider request was made"
+    # A's own cache entry is intact and still serves A.
+    again = build(hosted=True, hosting=a.hosting)
+    offline["search"] = again.doubles.search
+    assert again.controller.serve_cached(SUGGESTION, again.settings()) is not None
+
+
+def test_a_request_key_that_is_not_the_canonical_one_is_refused(h):
+    """Finding 2A, the other half: the key cannot silently associate a report with an
+    unrelated question, configuration or prediction."""
+    settings = h.settings()
+    for label, bad in [
+        ("another question", h.controller.canonical_key("A different question?", settings)),
+        ("other settings", h.controller.canonical_key(QUESTION, h.settings(k=7))),
+        ("a made-up key", "key-not-derived-from-anything"),
+    ]:
+        request = replace(h.controller.build_request(QUESTION, settings, LIVE), key=bad)
+        result = h.controller.run(request)
+        assert result.kind == controller.REFUSED, f"a key for {label} was accepted"
+        assert h.doubles.providers == [], f"a key for {label} reached the provider"
+        assert h.store.list() == [], f"a key for {label} stored a report"
+
+
+def test_a_failed_refresh_leaves_the_cached_report_and_its_serving_record(offline):
+    """Finding 2B. A replacement that never arrives must not relabel the earlier report:
+    it keeps its content *and* its cache-serving provenance."""
+    first = build(hosted=True)
+    offline["search"] = first.doubles.search
+    assert first.run(SUGGESTION).kind == controller.GENERATED
+
+    for label, break_it in [
+        ("setup failure", lambda h: setattr(h.doubles, "provider_error", ValueError("no key"))),
+        ("pipeline failure", lambda h: setattr(h.doubles, "embedder_error", RuntimeError("boom"))),
+    ]:
+        h = build(hosted=True, hosting=first.hosting)
+        offline["search"] = h.doubles.search
+        cached = h.run(SUGGESTION)
+        assert cached.kind == controller.CACHED, label
+        key = cached.key
+        before = h.store.load(key)
+        assert before.serving is not None, label
+
+        break_it(h)
+        refresh = h.run(SUGGESTION, use_cache=False)
+
+        assert refresh.kind == controller.FAILED, f"{label}: the refresh should have failed"
+        after = h.store.load(key)
+        assert after is not None, f"{label}: the earlier report was lost"
+        assert after.report is before.report, f"{label}: the earlier report was replaced"
+        assert after.serving is not None, (
+            f"{label}: the earlier report lost its cache-serving provenance"
+        )
+
+
+@pytest.mark.parametrize(
+    ("first_kind", "second_kind"),
+    [
+        ("failed", "successful"),
+        ("cached", "successful"),
+        ("successful", "failed"),
+    ],
+)
+def test_replacement_is_consistent_for_every_piece_of_metadata(offline, first_kind, second_kind):
+    """Finding 2C. Saving replaces everything kept under a key, so no replacement inherits
+    the previous attempt's failure record or its cache-serving record."""
+    error = llm_failure("503-unavailable.json")
+    pool = build(hosted=True)
+    offline["search"] = pool.doubles.search
+    if first_kind == "cached":
+        assert pool.run(SUGGESTION).kind == controller.GENERATED
+
+    responses = [error] if first_kind == "failed" else None
+    h = build(hosted=True, doubles=Doubles(responses=responses), hosting=pool.hosting)
+    offline["search"] = h.doubles.search
+    question = SUGGESTION if first_kind == "cached" else QUESTION
+
+    first = h.run(question)
+    key = first.key
+    if first_kind == "failed":
+        assert h.store.load(key).failure is not None
+    elif first_kind == "cached":
+        assert first.kind == controller.CACHED and h.store.load(key).serving is not None
+
+    h.doubles.responses = [error] if second_kind == "failed" else None
+    second = h.run(question, use_cache=False)
+
+    assert second.key == key, "the same request must occupy the same slot"
+    stored = h.store.load(key)
+    assert stored.report is second.report
+    assert stored.serving is None, "a freshly generated report kept a cache-serving record"
+    if second_kind == "successful":
+        assert stored.failure is None, "a successful replacement inherited a failure record"
+    else:
+        assert stored.failure is not None, "a failed replacement recorded no failure"
+
+
+def test_the_same_request_in_two_sessions_keeps_its_own_metadata(offline):
+    """Finding 2C. One session's failure record must not describe another's report."""
+    error = llm_failure("503-unavailable.json")
+    failing = build(doubles=Doubles(responses=[error]))
+    offline["search"] = failing.doubles.search
+    failed = failing.run()
+    assert failed.status == "llm_error"
+
+    ok = build()
+    offline["search"] = ok.doubles.search
+    good = ok.run()
+
+    assert good.key == failed.key, "the same request in two sessions shares a key"
+    assert ok.store.load(good.key).failure is None
+    assert failing.store.load(failed.key).failure is not None
+
+
+# --- finding 4: the controller enforces request policy
+
+
+@pytest.mark.parametrize(
+    ("label", "question"),
+    [("empty", ""), ("spaces", "   "), ("whitespace only", "   \n\t  ")],
+)
+def test_a_question_that_is_empty_after_trimming_is_never_sent(h, label, question):
+    """Finding 4. The form cannot submit one of these, but the controller is callable on
+    its own and must not send a blank question to the provider."""
+    result = h.run(question)
+
+    assert result.kind == controller.REFUSED, label
+    _assert_nothing_was_spent(h, label)
+
+
+def test_a_question_over_the_servers_limit_is_never_sent(h):
+    """Finding 4, unchanged behaviour, asserted at the controller: the widget's own
+    ``max_chars`` clamps before this is reachable through the form."""
+    over = "y" * (h.hosting.config.max_question_chars + 1)
+
+    result = h.run(over)
+
+    assert result.kind == controller.REFUSED
+    assert result.notice is not None and result.notice.kind == "hosting_too_long"
+    _assert_nothing_was_spent(h, "over the limit")
+
+
+@pytest.mark.parametrize("mode", ["not-a-mode", "", "example", "live "])
+def test_an_unrecognized_generation_mode_never_falls_through_to_the_shared_key(h, mode):
+    """Finding 4. An unknown mode is not personal, so before this correction it was served
+    by the server's own key. It is refused instead."""
+    result = h.controller.run(
+        controller.ResearchRequest(
+            question=QUESTION,
+            settings=h.settings(),
+            key=h.controller.canonical_key(QUESTION, h.settings()),
+            mode=mode,
+        )
+    )
+
+    assert result.kind == controller.REFUSED, mode
+    assert h.doubles.shared == [], f"{mode!r} reached the shared provider"
+    assert h.doubles.personal == [], f"{mode!r} reached a personal provider"
+    _assert_nothing_was_spent(h, mode)
+
+
+def test_a_request_whose_recorded_key_source_contradicts_its_mode_is_refused(offline):
+    """Finding 4. A shared request that claims personal provenance would write a visitor's
+    provenance onto a report generated with the server's key."""
+    h = hosted_harness(offline, personal_key=FAKE_KEY)
+    for mode, claimed in [(LIVE, "personal"), (PERSONAL, "shared"), (LIVE, "local_environment")]:
+        settings = h.settings(key_source=claimed)
+        request = controller.ResearchRequest(
+            question=QUESTION,
+            settings=settings,
+            key=h.controller.canonical_key(QUESTION, settings),
+            mode=mode,
+        )
+        result = h.controller.run(request)
+
+        assert result.kind == controller.REFUSED, f"{mode} claiming {claimed}"
+        assert h.store.list() == [], f"{mode} claiming {claimed} stored a report"
+        _assert_nothing_was_spent(h, f"{mode} claiming {claimed}")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("k", 2), ("k", 99), ("fetch", False), ("save", True)],
+)
+def test_settings_outside_what_this_deployment_allows_are_refused(offline, field, value):
+    """Finding 4. The hosted deployment's retrieval settings and the permitted k range are
+    enforced by the controller, not only by the widgets that usually set them."""
+    h = hosted_harness(offline)
+
+    result = h.run(**{field: value})
+
+    assert result.kind == controller.REFUSED, f"{field}={value}"
+    _assert_nothing_was_spent(h, f"{field}={value}")
+
+
+def _assert_nothing_was_spent(h, label: str) -> None:
+    """A refused fresh request must cost nothing at all."""
+    assert h.doubles.providers == [], f"{label}: a provider was constructed"
+    assert h.doubles.searches == [], f"{label}: literature was retrieved"
+    assert h.hosting.budget.used == 0, f"{label}: the shared daily budget was charged"
+    assert h.state.get("shared_reports_used", 0) == 0, f"{label}: the allowance was charged"
+    assert h.store.list() == [], f"{label}: a report was stored"
+    assert h.store.current_key(LIVE) is None, f"{label}: a pointer was created"
+    assert h.store.current_key(PERSONAL) is None, f"{label}: a pointer was created"
+
+
+# --- finding 4: the quota pause for each credential scope
+
+
+def _pause(hours: float, key: str = "some-earlier-request") -> access.Pause:
+    """A pause whose reset is ``hours`` from now: positive is active, negative expired."""
+    failure = llm_failure("429-daily-quota-failure.json").failure
+    resets = datetime.now(UTC) + timedelta(hours=hours)
+    return access.Pause(until=resets, key=key, failure=replace(failure, resets_at=resets))
+
+
+def test_an_active_personal_pause_stops_fresh_personal_generation(offline):
+    """Finding 4. An established daily exhaustion of a visitor's own key must stop a fresh
+    personal request before anything is sent."""
+    h = hosted_harness(offline, personal_key=FAKE_KEY)
+    h.state["pauses"][access.PERSONAL_SCOPE] = _pause(3)
+
+    result = h.run(mode=PERSONAL)
+
+    assert result.kind == controller.REFUSED
+    assert result.notice is not None
+    assert h.doubles.personal == [], "a paused personal key reached the provider"
+    _assert_nothing_was_spent(h, "active personal pause")
+
+
+def test_an_expired_personal_pause_does_not_stop_generation(offline):
+    """The pause ends at its reset without anything having to clear it."""
+    h = hosted_harness(offline, personal_key=FAKE_KEY)
+    h.state["pauses"][access.PERSONAL_SCOPE] = _pause(-1)
+
+    result = h.run(mode=PERSONAL)
+
+    assert result.kind == controller.GENERATED
+    assert result.status == "complete"
+
+
+def test_an_active_shared_pause_stops_fresh_shared_generation(offline):
+    """Finding 4. The same for the server's own key, whose pause every session sees."""
+    h = hosted_harness(offline)
+    assert h.hosting.shared_pause.record(_pause(3).failure)
+
+    result = h.run()
+
+    assert result.kind == controller.REFUSED
+    assert result.notice is not None
+    assert h.doubles.shared == [], "a paused shared key reached the provider"
+    _assert_nothing_was_spent(h, "active shared pause")
+
+
+def test_an_expired_shared_pause_does_not_stop_generation(offline):
+    h = hosted_harness(offline)
+    h.hosting.shared_pause.record(_pause(-1).failure)
+
+    result = h.run()
+
+    assert result.kind == controller.GENERATED
+    assert result.status == "complete"
+
+
+def test_one_scopes_pause_does_not_disable_the_other(offline):
+    """Finding 4. The scopes are independent: a visitor whose own key is exhausted can
+    still use the shared one under this app's limits, and the reverse."""
+    # A paused personal key leaves the shared key working.
+    h = hosted_harness(offline, personal_key=FAKE_KEY)
+    h.state["pauses"][access.PERSONAL_SCOPE] = _pause(3)
+    shared = h.run()
+    assert shared.kind == controller.GENERATED, "a personal pause disabled the shared key"
+
+    # A paused shared key leaves a visitor's own key working.
+    other = hosted_harness(offline, personal_key=FAKE_KEY)
+    assert other.hosting.shared_pause.record(_pause(3).failure)
+    personal = other.run(mode=PERSONAL)
+    assert personal.kind == controller.GENERATED, "a shared pause disabled a personal key"
+
+
+def test_an_approved_cached_report_stays_available_while_a_scope_is_paused(offline):
+    """Finding 4's explicit carve-out: a cache hit sends nothing, so it stays available
+    under the existing policy even while that credential scope is paused."""
+    first = hosted_harness(offline)
+    assert first.run(SUGGESTION).kind == controller.GENERATED
+    assert len(first.hosting.cache) == 1
+
+    # Both scopes paused at once, so neither pause can be what lets this through.
+    h = hosted_harness(offline, personal_key=FAKE_KEY, hosting=first.hosting)
+    h.state["pauses"][access.PERSONAL_SCOPE] = _pause(3)
+    assert h.hosting.shared_pause.record(_pause(3).failure)
+    spent = h.hosting.budget.used  # what the generation above cost
+
+    result = h.controller.serve_cached(SUGGESTION, h.settings())
+
+    assert result is not None, "a cached report was withheld while a scope was paused"
+    assert result.kind == controller.CACHED
+    assert h.doubles.providers == [], "serving a cached report built a provider"
+    assert h.hosting.budget.used == spent, "serving a cached report charged the budget"
+    assert h.state.get("shared_reports_used", 0) == 0
+
+    # The same request asked for fresh is still refused: the pause stops generation only.
+    fresh = h.run(SUGGESTION, use_cache=False)
+    assert fresh.kind == controller.REFUSED
+    assert h.doubles.providers == []
