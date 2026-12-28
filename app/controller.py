@@ -28,7 +28,7 @@ from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
-from app import access, diagnostics, hosting_mode, limits, report_store, terms
+from app import access, diagnostics, hosting_mode, limits, report_store, terms, view_models
 from app.access import EXAMPLE, LIVE, LOCAL, PERSONAL  # noqa: F401  (re-exported for callers)
 from src.models.api_errors import redact
 from src.models.llm import GENERATION_DEADLINE_S, LLMError
@@ -61,6 +61,23 @@ SYNTHETIC_REFUSAL = (
 NO_PERSONAL_KEY = "Enter your personal API key first."
 LIVE_UNAVAILABLE = "Live mode is not available: {detail}"
 UNEXPECTED = "Unexpected error ({kind}): {detail}"
+#: Refusals of a request this controller will not act on at all. These are programming
+#: errors rather than things a visitor can do: the interface prevents each of them, and the
+#: controller refuses rather than guessing what was meant.
+UNKNOWN_MODE = "{mode!r} is not a generation mode that calls the provider."
+EMPTY_QUESTION = "Enter a research question first."
+INCOMPLETE_SETTINGS = "The request is missing required settings: {missing}."
+MISMATCHED_KEY_SOURCE = (
+    "This request records its key as {claimed!r}, but {mode!r} generation on this "
+    "deployment uses {expected!r}. It was not sent."
+)
+UNENFORCED_SETTINGS = (
+    "These settings are not the ones this deployment allows: {fields}. The request was not sent."
+)
+MISMATCHED_KEY = (
+    "The request key does not match this question, these settings and this prediction. "
+    "It was not sent."
+)
 
 
 @dataclass(frozen=True)
@@ -330,13 +347,53 @@ class ResearchController:
             gemini_model=settings["model"],
         )
 
+    def canonical_key(self, question: str, settings: Mapping[str, Any]) -> str:
+        """The one request key this question, these settings and this prediction may use.
+
+        The prediction's verified digest is part of the key, so the same question about two
+        experiments occupies two slots and no key can be reused across predictions.
+        """
+        return view_models.request_key(question, dict(settings), self.digest)
+
+    def build_request(
+        self,
+        question: str,
+        settings: Mapping[str, Any],
+        mode: str,
+        *,
+        use_cache: bool = True,
+    ) -> ResearchRequest:
+        """The single authoritative way to construct a request, used by the interface too.
+
+        The key is derived here rather than supplied, so an interface cannot associate a
+        report with a question, a configuration or a prediction other than its own.
+        """
+        return ResearchRequest(
+            question=question,
+            settings=dict(settings),
+            key=self.canonical_key(question, settings),
+            mode=mode,
+            use_cache=use_cache,
+        )
+
     # -- cache ---------------------------------------------------------------------
 
-    def serve_cached(self, identity: limits.CacheIdentity | None, key: str) -> Any | None:
-        """Store a cached report under ``key`` and return its serving record, or ``None``.
+    def serve_cached(self, question: str, settings: Mapping[str, Any]) -> ResearchResult | None:
+        """Serve a cached report for this question, or ``None`` when there is none.
+
+        The cache identity is **derived here from this controller's own verified
+        selection**, never accepted from a caller. An identity built for another prediction
+        cannot be handed in, so a report about one experiment can never be stored under
+        another experiment's digest and shown under its banner.
 
         No slot, no budget, no session allowance: a cache hit sends nothing.
         """
+        identity = self.cache_identity(question, settings)
+        return self._serve_identity(identity, self.canonical_key(question, settings))
+
+    def _serve_identity(
+        self, identity: limits.CacheIdentity | None, key: str
+    ) -> ResearchResult | None:
         hit = self.hosting.cache.get(identity) if identity is not None else None
         if hit is None:
             return None
@@ -345,7 +402,7 @@ class ResearchController:
             report_store.StoredReport(key=key, report=cached, digest=self.digest, serving=serving)
         )
         self.store.set_current(LIVE, key)
-        return serving
+        return ResearchResult(kind=CACHED, report=cached, key=key, serving=serving)
 
     # -- this app's own limits -------------------------------------------------------
 
@@ -398,6 +455,114 @@ class ResearchController:
             return access.hosting_notice("too_long", limit=limit)
         return None
 
+    def active_pause(self, mode: str) -> access.Pause | None:
+        """The quota pause in force for this mode's credential scope, if any.
+
+        The scopes are separate: a visitor's own exhausted key never pauses the server's,
+        and the server's never pauses a visitor's own.
+        """
+        if mode == PERSONAL:
+            return access.active_pause(self.session.pauses, access.PERSONAL_SCOPE)
+        pause = self.shared_pause()
+        if pause is None or not access.blocked(pause.until):
+            return None
+        return pause
+
+    def pause_refusal(self, mode: str) -> ResearchResult | None:
+        """A refusal while this mode's credential scope is paused, or ``None``.
+
+        A paused scope stops **fresh generation only**. An approved cached report sends
+        nothing and stays available, which is why this is checked after the cache lookup.
+        """
+        pause = self.active_pause(mode)
+        if pause is None:
+            return None
+        return ResearchResult(
+            kind=REFUSED,
+            notice=access.quota_notice(
+                pause.failure,
+                personal=mode == PERSONAL,
+                hosted=self.policy.hosted,
+                browser_tz=self.policy.browser_timezone(),
+            ),
+        )
+
+    # -- what this controller will act on ---------------------------------------------
+
+    def validate(self, request: ResearchRequest) -> ResearchResult | None:
+        """Why this request cannot be acted on at all, or ``None`` when it can.
+
+        Every check here is one the interface also makes — a validated mode parameter, a
+        form that cannot submit an empty question, settings passed through
+        ``hosting_mode.enforce_settings`` — but the controller is callable on its own and
+        does not rely on the interface having made them.
+        """
+        if request.mode not in GENERATING:
+            # Never fall through to shared generation for an unrecognised mode: a mode that
+            # is not personal would otherwise be served by the server's own key.
+            return ResearchResult(
+                kind=REFUSED,
+                key=request.key,
+                message=UNKNOWN_MODE.format(mode=request.mode),
+                icon=":material/block:",
+            )
+        if not request.question.strip():
+            return ResearchResult(
+                kind=REFUSED,
+                key=request.key,
+                message=EMPTY_QUESTION,
+                icon=":material/help:",
+                severity="warning",
+            )
+        too_long = self.question_too_long(request.question)
+        if too_long is not None:
+            return ResearchResult(kind=REFUSED, key=request.key, notice=too_long)
+        settings = request.settings
+        missing = [
+            name for name in ("k", "fetch", "save", "model", "key_source") if name not in settings
+        ]
+        if missing:
+            return ResearchResult(
+                kind=REFUSED,
+                key=request.key,
+                message=INCOMPLETE_SETTINGS.format(missing=", ".join(missing)),
+                icon=":material/block:",
+            )
+        # The recorded provenance must describe the key that will actually be used. A
+        # shared request that claimed "personal" would write a visitor's provenance onto a
+        # report written with the server's key.
+        expected = access.key_source(request.mode, self.policy.hosted)
+        if settings["key_source"] != expected:
+            return ResearchResult(
+                kind=REFUSED,
+                key=request.key,
+                message=MISMATCHED_KEY_SOURCE.format(
+                    claimed=settings["key_source"], mode=request.mode, expected=expected
+                ),
+                icon=":material/block:",
+            )
+        # k in range, search on and saving off where this deployment requires it.
+        enforced = hosting_mode.enforce_settings(
+            settings, self.policy.hosted or self.status.runtime
+        )
+        differing = sorted(k for k in ("k", "fetch", "save") if enforced[k] != settings[k])
+        if differing:
+            return ResearchResult(
+                kind=REFUSED,
+                key=request.key,
+                message=UNENFORCED_SETTINGS.format(fields=", ".join(differing)),
+                icon=":material/block:",
+            )
+        # The key must be the one this question, these settings and this prediction give.
+        if request.key != self.canonical_key(request.question, settings):
+            return ResearchResult(
+                kind=REFUSED,
+                key=request.key,
+                message=MISMATCHED_KEY,
+                icon=":material/block:",
+            )
+        return None
+
     # -- the run ---------------------------------------------------------------------
 
     def run(self, request: ResearchRequest, sink: ProgressSink | None = None) -> ResearchResult:
@@ -419,6 +584,15 @@ class ResearchController:
         and in the personal mode the key's own value is scrubbed as well, whatever its shape.
         """
         sink = sink or NullSink()
+
+        # 0. The request itself has to be one this controller will act on. The interface
+        #    prevents each of these with a validated query parameter, a form or a disabled
+        #    button, but the controller is callable on its own now and must not rely on
+        #    that: an unrecognised mode would otherwise fall through to shared generation,
+        #    and a blank question would be sent to the provider.
+        invalid = self.validate(request)
+        if invalid is not None:
+            return invalid
         personal = request.personal
 
         # 1. A labelled fixture's numbers are invented. The pipeline refuses this too
@@ -442,22 +616,20 @@ class ResearchController:
             return ResearchResult(
                 kind=REFUSED, key=request.key, message=NO_PERSONAL_KEY, icon=":material/key_off:"
             )
-        # 4. The length check the widget's own limit usually prevents reaching.
-        too_long = self.question_too_long(request.question)
-        if too_long is not None:
-            return ResearchResult(kind=REFUSED, key=request.key, notice=too_long)
 
-        # 5-6. The cache, for an eligible request only.
+        # 4-5. The cache, for an eligible request only. The identity is derived from this
+        #      controller's own verified selection; nothing may hand one in.
         identity = None if personal else self.cache_identity(request.question, request.settings)
         if request.use_cache:
-            serving = self.serve_cached(identity, request.key)
-            if serving is not None:
-                return ResearchResult(
-                    kind=CACHED,
-                    report=self.store.load(request.key).report,
-                    key=request.key,
-                    serving=serving,
-                )
+            cached = self._serve_identity(identity, request.key)
+            if cached is not None:
+                return cached
+        # 6. An active quota pause for this request's credential scope. Checked only now,
+        #    after the cache: an approved cached report sends nothing and stays available
+        #    while the scope is paused, which is the existing policy.
+        paused = self.pause_refusal(request.mode)
+        if paused is not None:
+            return paused
         # 7-9. This app's own limits.
         blocker = self.blocker_for(request.mode)
         if blocker is not None:
@@ -473,17 +645,15 @@ class ResearchController:
                 )
             # 11. Filled by another visitor while this one waited for the slot.
             if request.use_cache:
-                serving = self.serve_cached(identity, request.key)
-                if serving is not None:
-                    return ResearchResult(
-                        kind=CACHED,
-                        report=self.store.load(request.key).report,
-                        key=request.key,
-                        serving=serving,
-                    )
+                cached = self._serve_identity(identity, request.key)
+                if cached is not None:
+                    return cached
             if not personal and self.policy.hosted:  # a hosted limit only
                 self.session.charge_session_allowance()
-            self.store.forget_serving(request.key)  # a fresh report replaces a cached one
+            # Whatever this request already holds stays exactly as it is until a
+            # replacement exists to take its place. A fresh report that fails to arrive
+            # must not strip an earlier cached report of its cache-serving record and leave
+            # it on show as though it had been generated now.
             if personal:
                 guard = self.hosting.personal_attempt_guard(self.policy.all_off)
             else:
@@ -502,23 +672,34 @@ class ResearchController:
 
         if outcome.kind == FAILED:
             return outcome
-        # 16. The report is this session's, bound to the digest it was made for.
+        # 16-17. One record, stored once: the report, the digest it was made for, and its
+        #        failure record if it has one. Saving replaces everything kept under this
+        #        key, so a successful report never inherits an earlier failure and never
+        #        keeps an earlier cache-serving record.
         report = outcome.report
+        result = self._record_failure(request, outcome, llm)
         self.store.save(
-            report_store.StoredReport(key=request.key, report=report, digest=self.digest)
+            report_store.StoredReport(
+                key=request.key, report=report, digest=self.digest, failure=result.failure
+            )
         )
         self.store.set_current(request.mode, request.key)
         if identity is not None:
             self.hosting.cache.put(identity, report)  # refuses anything not clean or complete
-        # 17. Failure recording and quota pauses.
-        return self._record_failure(request, outcome, llm)
+        return result
 
     # -- internals ---------------------------------------------------------------------
 
     def _record_failure(
         self, request: ResearchRequest, outcome: ResearchResult, llm: Any
     ) -> ResearchResult:
-        """Step 17: what a returned ``llm_error`` report does to this session."""
+        """Step 17: what a returned ``llm_error`` report does to this session.
+
+        Builds the failure record and sets the quota pause; it does **not** store anything.
+        The caller saves the report and its failure record together in one
+        :class:`~app.report_store.StoredReport`, so a successful report can never be stored
+        beside an earlier request's failure.
+        """
         report = outcome.report
         if report.status != "llm_error":
             # That may have been the last allowed request: the interface should redraw with
@@ -532,7 +713,6 @@ class ResearchController:
                 rerun=rerun,
             )
         record = access.FailureRecord(llm.failure, llm.error_message, llm.hosting_limit)
-        self.store.record_failure(request.key, record)
         result = ResearchResult(
             kind=GENERATED,
             report=report,
@@ -558,10 +738,12 @@ class ResearchController:
         return result
 
     def _safe(self, e: BaseException, secret: str | None) -> str:
-        text = redact(e, 300)
-        for value in self.resources.secret_values():  # the server's own key and HF token
-            text = access.scrub(text, value)
-        return access.scrub(text, secret)
+        """A message built from an exception, with every credential removed."""
+        return access.scrub_all(
+            redact(e, 300),
+            # The server's own key and the Hugging Face token, then this session's own key.
+            (*self.resources.secret_values(), secret),
+        )
 
     def _generate(
         self,
@@ -585,7 +767,17 @@ class ResearchController:
             else:
                 inner = self.resources.provider(status.provider, status.model)
             # Per request, so a failure recorded here belongs to this session only.
-            llm = access.FailureRecorder(inner, secret, guard, deadline_s=self.policy.deadline_s)
+            llm = access.FailureRecorder(
+                inner,
+                secret,
+                guard,
+                deadline_s=self.policy.deadline_s,
+                # Every credential this process holds, so a provider error quoting the
+                # server's own key or the Hugging Face token is sanitized at the same
+                # boundary as a visitor's own key -- before the pipeline can copy the text
+                # into a report's generation.error and, through it, its summary.
+                extra_secrets=tuple(self.resources.secret_values()),
+            )
             del inner
             if status.runtime:  # no index on disk: a fresh in-memory one, never saved
                 handle = None

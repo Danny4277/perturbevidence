@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
@@ -647,6 +647,17 @@ def scrub(text: str, secret: str | None) -> str:
     return text.replace(secret, "[redacted]") if secret else text
 
 
+def scrub_all(text: str, secrets: Iterable[str | None]) -> str:
+    """``text`` with every one of ``secrets`` replaced.
+
+    A targeted replacement of known credential values, never a pattern: it cannot touch an
+    identifier, a hash or any other legitimate content that merely looks sensitive.
+    """
+    for secret in secrets:
+        text = scrub(text, secret)
+    return text
+
+
 class FailureRecorder:
     """Wraps a provider for one request and keeps the classification of its failure.
 
@@ -662,6 +673,7 @@ class FailureRecorder:
         before_attempt: Any = None,
         deadline_s: float | None = None,
         clock: Any = time.monotonic,
+        extra_secrets: Sequence[str] = (),
     ):
         self._inner = inner
         # The whole report's time for Gemini, from its first request: retries and a
@@ -677,6 +689,10 @@ class FailureRecorder:
         # A personal key, only to scrub it from what is recorded, whatever its shape. Held
         # for this one request: ``forget`` drops it.
         self._secret = secret
+        # Every other credential this process holds -- the server's own Gemini key, the
+        # Hugging Face token -- so a provider error quoting one of those is sanitized on the
+        # same path, not only a visitor's own key.
+        self._extra_secrets: tuple[str, ...] = tuple(s for s in extra_secrets if s)
         self.name = getattr(inner, "name", "unknown")
         self.model_id = getattr(inner, "model_id", "unknown")
         self.failure: ApiFailure | None = None
@@ -694,6 +710,14 @@ class FailureRecorder:
 
         self._before_attempt = chained
 
+    @property
+    def _secrets(self) -> tuple[str | None, ...]:
+        return (self._secret, *self._extra_secrets)
+
+    def sanitize(self, text: str) -> str:
+        """``text`` with every credential this request can see replaced."""
+        return scrub_all(text, self._secrets)
+
     def generate_json(self, **kwargs: Any) -> LLMResponse:
         if self._before_attempt is not None:
             kwargs["before_attempt"] = self._before_attempt
@@ -708,14 +732,34 @@ class FailureRecorder:
             if reason is not None:  # app.limits.HostingLimit
                 self.hosting_limit = reason
             failure = e.failure
-            if failure is not None and failure.detail:
-                failure = replace(failure, detail=scrub(failure.detail, self._secret))
+            if failure is not None:
+                failure = replace(
+                    failure,
+                    message=self.sanitize(failure.message),
+                    detail=self.sanitize(failure.detail) if failure.detail else failure.detail,
+                )
             self.failure = failure
-            self.error_message = scrub(str(e), self._secret)
+            self.error_message = self.sanitize(str(e))
+            # Sanitize the exception **itself** before it travels any further. The research
+            # pipeline catches ``LLMError`` and writes ``str(e)`` into the report's
+            # ``generation.error`` and, through it, into the report's own summary, which
+            # reaches both exports and the page. Scrubbing those fields afterwards is too
+            # late for the summary, so the credential is removed here, at this
+            # application-side provider boundary, before the pipeline ever sees the text.
+            #
+            # The exception object is re-raised rather than replaced, so its class
+            # (``limits.HostingLimit`` included), its ``reason``, its ``retryable`` flag,
+            # its classified ``failure`` and its traceback are all preserved exactly.
+            sanitized = self.error_message
+            if e.args and sanitized != str(e):
+                e.args = (sanitized, *e.args[1:])
+            if failure is not None:
+                e.failure = failure
             raise
 
     def forget(self) -> None:
         self._secret = None
+        self._extra_secrets = ()
 
 
 def blocked(until: datetime | None, now: datetime | None = None) -> bool:
