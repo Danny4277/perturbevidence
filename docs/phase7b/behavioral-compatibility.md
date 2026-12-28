@@ -156,3 +156,14 @@ record; a successful report inherited a previous failure record; and the control
 enforced none of the request policy the interface enforced. Each of those behaviours
 changed on purpose, narrowly, and `review-corrections.md` records what changed, why, and
 the behavioural test that holds it. Everything in the tables above is still compatible.
+
+A second review round corrected three more, and the same caveat applies to each: a request
+naming a model this deployment does not use was accepted and its report cached under that
+model's identity; an unknown settings field was ignored, a field of the wrong type was
+coerced or raised, and a settings field named `q` displaced the question in the request
+identity; and a credential straddling the message length bound left a fragment behind that
+no later replacement could remove. All three are refused or removed now. The request
+identity of every **valid** request is unchanged, and `CACHE_VERSION` stays at 4.
+
+The test counts above describe the first round. The branch now collects **1,232** tests,
+all passing locally; none of the earlier tests was deleted and no assertion was weakened.

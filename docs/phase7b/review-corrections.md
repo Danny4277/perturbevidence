@@ -1,34 +1,32 @@
 # Phase 7B — corrections after independent review
 
 Phase 7B separated research orchestration and report management from the Streamlit
-interface (Phase 7A roadmap item E1). An independent review of the extraction, with
-offline reproduction, raised seven findings. This page records each one: what was
+interface (Phase 7A roadmap item E1). Two rounds of independent review, each with
+offline reproduction, raised ten findings in all. This page records each one: what was
 reproduced, whether the behaviour predates the extraction, the correction, and the
-behavioural test that holds it.
+behavioural test that holds it. Findings 1-7 are the first round; the second round is at
+the end of the page.
 
 Everything below was reproduced **offline**, with deterministic fixtures, mocked provider
 failures and synthetic credential markers. **None of it is an observed production
 incident**, and no credential of any kind was ever handled. Total external expenditure for
 this round: **$0**.
 
-## What this round changed, in files
+## What this work changed, in files
 
-Measured against `origin/main` at the corrected head.
+Phase 7B touches **fourteen files**: four in `app/`, five in `tests/`, five in
+`docs/phase7b/`. The application files are `app/controller.py` (new), `app/report_store.py`
+(new), `app/streamlit_app.py` and `app/access.py`. `app/streamlit_app.py` is the only file
+that shrinks: the orchestration it held moved to the controller. Nothing outside `app/`,
+`tests/` and `docs/phase7b/` is touched, and no runtime dependency was added.
 
-| | Files | Insertions | Deletions |
-|---|---|---|---|
-| Application (`app/`) | 4 | 1,361 | 337 |
-| Tests (`tests/`) | 5 | 3,381 | 0 |
-| Documentation (`docs/phase7b/`) | 5 | 697 | 0 |
-| **Total** | **14** | **5,439** | **337** |
-
-`app/streamlit_app.py` changed by **+155 and −333 lines, a net reduction of 178 lines**.
-(The figures published with the first draft — 12 files, `+135 / −321`, net −186 — described
-the earlier head and are superseded by the table above.)
-
-The application files are `app/controller.py` (new, 891 lines), `app/report_store.py`
-(new, 267 lines), `app/streamlit_app.py` and `app/access.py`. Only `app/`, `tests/` and
-`docs/phase7b/` are touched. No new runtime dependency was added.
+**Line counts are deliberately not recorded here.** An earlier version of this page carried
+a table of insertions and deletions, and it was wrong: the totals were computed before the
+documentation commit that completed the branch, so the published figure under-counted this
+very file and understated the branch by 251 lines. A count of a diff that includes the page
+stating the count cannot be kept true. Read the figures from the pull request's own
+comparison, or from `git diff --numstat origin/main`, both of which are computed from the
+branch as it actually stands.
 
 ---
 
@@ -302,12 +300,205 @@ narrow:
 Finding 5 changes only what the tests compare. Finding 3 changes the declared interface and
 the consumers that used undeclared methods.
 
+# Second review round
+
+The independent review confirmed that findings 1-7 were substantially addressed, and
+reproduced three further defects at head `5a436a2`, together with four gaps in the tests
+themselves. Each was reproduced again here, offline and with synthetic markers, before
+anything was corrected. **None of it is an observed production credential exposure**: every
+credential in every reproduction and every test is a synthetic marker, and no live request
+was made in this round either.
+
+---
+
+## Finding 8 — the configured model and the request's model could disagree
+
+**Reproduced.** A controller configured for `model-a` generated a complete report, cached
+it under an identity recording `model-b`, and a second controller configured for `model-b`
+— sharing the same process-wide cache — was served that report, through `serve_cached()`
+and through `run()` alike. `validate()` returned `None` throughout.
+
+**Newly introduced by the extraction.** The identity was built from `settings["model"]`
+while the provider was built from `status.model` or `status.personal_model`, and nothing
+compared them. The submitted test harness itself supplied `"gemini-test"` as the shared
+request model while the configured shared model was `"mock-model"`, so the disagreement was
+never visible in a test, and the harness's mock provider reported its own default model
+rather than the one it was asked for, which hid it a second time.
+
+**Corrected.** `ResearchController.requested_model(mode)` derives the authoritative model
+from the configured provider and the generation mode, and is now the single authority:
+
+- the cache identity records **that** model, never the one a request claims;
+- `check_request` refuses any request naming a different model, requires a nonempty string,
+  and refuses a deployment with no model configured at all;
+- the interface reads its model from `CONTROLLER.requested_model(mode)` too, rather than
+  from `status` directly, so there is one source for both;
+- `serve_cached()` runs the same check before it touches the cache.
+
+A refusal happens before a provider, retrieval, a budget charge, a session allowance
+charge, a report or a current pointer exists, which the tests assert item by item.
+
+**The requested model and the returned model version stay distinct.** A provider alias that
+answers with a dated build is legitimate: that value is still recorded as
+`generation.returned_model_version`, still reaches the exports, and is still compared in the
+parity tests, which fail if only it changes.
+
+**Held by**: `test_a_request_naming_a_model_this_deployment_does_not_use_is_refused`
+(shared, personal and local-environment scopes),
+`test_a_request_without_a_usable_model_identity_is_refused`,
+`test_a_deployment_with_no_configured_model_generates_nothing`,
+`test_two_controllers_with_different_models_never_share_a_cached_report` (which also
+asserts model A keeps its own cache hit), and
+`test_a_provider_alias_reporting_a_dated_build_keeps_both_identities`. The cross-prediction
+isolation tests of finding 2A are unchanged and still pass.
+
+---
+
+## Finding 9 — request validation was incomplete, and the identity was ambiguous
+
+**Reproduced.** `view_models.request_key` builds its payload as the question under `"q"`
+followed by the settings spread over it, so a settings field named `q` displaced the
+question: two unrelated research questions produced one key (`c2a0f500fb3ad45a`), both
+completed, and one report-store slot held whichever finished last. Alongside it: unknown
+fields were accepted and ignored, `k=12.0` and the integers `0`/`1` for the boolean flags
+were accepted, an empty or `None` model was accepted, and `k=±inf` raised `OverflowError`
+and a non-string question raised `AttributeError` out of the controller.
+
+**Inherited in part, newly reachable in part.** The identity's payload shape predates the
+extraction; what is new is that the controller is now callable directly, so nothing in
+front of it filters the settings first.
+
+**Corrected** with one authoritative contract, `ResearchController.check_request`, used by
+`build_request`, `validate` and `serve_cached`. It accepts exactly `k`, `fetch`, `save`,
+`model` and `key_source`, and refuses anything else — an unknown configuration field and
+the identity's own reserved names alike — rather than ignoring it. Each value is checked for
+what it actually is, before any conversion: `k` must be a real `int` (`bool` excluded) in
+the unchanged inclusive range 4-20, `fetch` and `save` must be real booleans, the model must
+be a nonempty configured string, the key source must be the one the mode and deployment use,
+the question must be text within the current limit, and the mode must be recognized. The
+hosted and runtime retrieval constraints are enforced exactly as before.
+
+Two further consequences:
+
+- A request `check_request` refuses is built with **no key at all**, so it can neither be
+  serialized nor stored under an existing report's key nor move its pointer.
+- `ResearchRequest.settings` is a read-only view, so a caller cannot validate a request and
+  then edit the configuration it runs with.
+
+**`CACHE_VERSION` is unchanged, and no cache identity changed.** The payload shape of
+`view_models.request_key` is untouched, so every identity a *valid* request produces is
+exactly what it was; the correction removes the ability to present an *invalid* one. No
+dependency on a cache identity change was found.
+
+**Held by**: `test_a_settings_field_this_application_does_not_accept_is_refused`,
+`test_two_different_questions_can_never_share_one_request_identity`,
+`test_a_setting_of_the_wrong_type_is_refused_rather_than_converted`,
+`test_a_missing_setting_is_refused`, `test_a_question_that_is_not_text_is_refused_safely`,
+`test_a_valid_request_at_each_end_of_the_permitted_range_still_runs`,
+`test_whitespace_in_a_question_is_normalized_into_one_identity`,
+`test_a_requests_settings_cannot_be_changed_after_it_is_built`,
+`test_a_malformed_request_never_displaces_an_existing_report`,
+`test_the_public_cache_path_refuses_a_malformed_request_too`, and
+`test_each_deployments_own_valid_request_is_still_accepted`.
+
+---
+
+## Finding 10 — credentials were removed after the text had been truncated
+
+**Reproduced.** `_safe` called `api_errors.redact(e, 300)` — which collapses whitespace and
+truncates — and only then replaced the known credential values. A synthetic marker placed
+across the 300-character bound left its first thirteen characters behind as
+`SYNTHSECRETab…`, where replacing the whole value could no longer match them. The same
+ordering problem appeared on the unexpected-exception path and the provider-setup path. A
+diagnostic that arrives **already** truncated showed the same thing from the other side: a
+fragment of the marker survived sanitization because the full value was never there to
+match. Separately, a classified failure's `reason` and `quota_id` kept their markers
+completely: they are copied from the error envelope and nothing sanitized them, and `repr`
+hides `detail`, so the fields have to be inspected by name to see it.
+
+**Inherited.** The ordering, and the unsanitized structured fields, both predate the
+extraction. The first round's `LLMError` correction is preserved in full and still tested.
+
+**Corrected.**
+
+- `access.safe_message` replaces every known value **first**, then applies the existing
+  generic shape-based redaction and the length bound. The resource-failure path already did
+  this; this session's own key now goes into that path's secret list too, so it cannot be
+  cut there either.
+- `FailureRecorder.sanitize_failure` sanitizes `message`, `detail`, `reason` and `quota_id`
+  by name.
+- `access.split_credential` detects a diagnostic that was cut through a known credential —
+  truncation only removes a suffix, so the fragment is always at the end — and
+  `sanitize_detail` **drops** that optional raw diagnostic rather than keep part of a
+  credential. `ApiFailure.detail` is never rendered, never exported and never written to a
+  report, and everything else about the failure is preserved.
+- The generic defensive redaction, the classification, the retryability, the hosting-limit
+  reason, the reset time and safe quota diagnostics are all unchanged.
+
+The scrubbing remains a replacement of **known values**, never a pattern, so a prompt
+digest, an evidence identifier, a gene symbol or any other legitimate content is untouched —
+which `test_sanitization_leaves_legitimate_identifiers_and_hashes_alone` still holds.
+
+**Held by** three boundary positions (before, across and after the cut) on each of the
+message path, the provider-setup path and the pipeline backstop, each asserting the
+distinctive **fragment** is absent and not merely the whole value;
+`test_several_configured_credentials_in_one_exception_are_all_removed`;
+`test_a_classified_failures_structured_metadata_keeps_no_credential`, which reads each
+stored field individually; `test_a_diagnostic_already_truncated_upstream_is_dropped_rather_than_kept_in_part`;
+and `test_every_credential_scope_is_removed_at_the_truncation_boundary` for the personal,
+server Gemini and Hugging Face scopes. The same boundary and structured-field cases run
+through the application itself with `AppTest`, so the rendered page is covered as well as
+the reports, exports, failure records, logs, stdout and stderr.
+
+---
+
+## The test gaps the second round named
+
+**Hugging Face credentials.** The application reads its token as
+`hosting_mode.HF_TOKEN_NAME`, which is `HF_TOKEN`. The first round's test set
+`HUGGINGFACEHUB_API_TOKEN` — a name this application does not read — and handed the value to
+the controller directly, so it proved the sanitization but not the configuration path.
+`test_the_configured_hugging_face_token_reaches_the_sanitization_boundary` now configures
+`HF_TOKEN`, asserts `resources.secret_values()` returns it, gives the controller that real
+reader rather than a value, and checks the marker survives no failure surface. The existing
+test's parameters now name the variables the application actually reads.
+
+**Failed refresh.** Both cases in the first round's test were setup failures: the provider
+and the embedder are built in the same block, before the pipeline starts. They are now
+labelled as such, and a third case fails **after** the pipeline has started — the mocked
+provider raises during generation, so the retrieval has already run — with assertions that
+the provider was reached and the retrieval happened. All three then assert that the earlier
+report, its prediction digest, its current pointer and its cache-serving metadata survive.
+
+**Local index.** The positive saving test contained `if result.report.retrieval.added_to_index:`,
+which would pass on a run that added nothing. It now requires the addition: the count must
+be exactly 1, the files on disk must differ, and the index is reloaded and the fresh paper
+found in it. The two save-disabled tests are given a paper the fixture index does not hold,
+so they prove that retrieval changed the working copy while the cached source object and the
+index on disk stayed as they were. Every test still works on a throwaway index built in its
+own temporary directory; no real index is read or written.
+
+**Failed shared-cache containment.**
+`test_a_cache_eligible_shared_request_that_fails_leaves_the_shared_cache_empty` uses a
+predefined suggested question in hosted shared mode with the approved settings, asserts
+through `cache_identity` that the request genuinely *would* have been cached, asserts the
+provider was reached and the failure happened, and then asserts the shared cache is empty
+and a second session asking the same question is not served the failure.
+
+**The harness itself.** It supplies the configured model rather than a different one, and
+its mock provider is built with the model it was actually asked for, so
+`generation.requested_model` reflects the configured model. A double that answered for a
+model nobody asked for is what let finding 8 go unnoticed.
+
+---
+
 ## What the controller enforces, and what stays presentation-only
 
-**The controller enforces**: the recognized generation mode; a nonempty trimmed question;
-the maximum question length; the canonical request key; consistency between the mode, the
-provider actually used, the configured model, the key source and the recorded provenance;
-the hosted retrieval settings and the permitted k range; the quota pause for the relevant
+**The controller enforces**: the recognized generation mode; a question that is text,
+nonempty when trimmed and within the maximum length; exactly the five permitted settings
+fields, each of the type it must actually be; the canonical request key; consistency between
+the mode, the provider actually used, the configured model, the key source and the recorded
+provenance; the hosted retrieval settings and the permitted k range; the quota pause for the relevant
 credential scope; terms acceptance; the synthetic-prediction refusal; the administrator
 switches; the shared daily budget; the process-wide concurrency slot; the per-session
 allowance; the derivation of the cache identity; and the lifecycle and closure of a
@@ -327,3 +518,15 @@ Unchanged from `limitations.md` and `phase7c-readiness.md`, with two additions:
   eleven methods needs no controller change.
 - `__contains__` survives on `SessionReportStore` as a convenience spelling of `contains`.
   It is not declared and no consumer uses it; a future store need not provide it.
+
+After the second round, three more:
+
+- The sanitization boundary can only remove credentials this process **holds**. A value the
+  application was never configured with cannot be replaced, and a diagnostic cut through one
+  is dropped rather than partly kept. This is the deliberate trade against a pattern-based
+  scrubber, which could mangle a prompt digest, an evidence identifier or a gene symbol.
+- `check_request` **refuses** a request it cannot accept; it never repairs one. An interface
+  that wants a usable default has to supply it before building the request.
+- Complete behavioural parity is not claimed for findings 8, 9 and 10, each of which changes
+  behaviour deliberately: a contradictory model, an unknown or wrongly typed setting and a
+  question that is not text were all accepted before and are refused now.

@@ -74,3 +74,18 @@ none. Total external expenditure for Phase 7B: $0.
   this process does not hold cannot be scrubbed from a provider error. That is the
   deliberate trade: a pattern-based scrubber could corrupt an identifier, a digest or
   legitimate scientific content.
+
+## Added after the second review round
+
+- **A diagnostic that was already truncated upstream is dropped, not repaired.**
+  `ApiFailure.detail` reaches the application already redacted and bounded, so a credential
+  cut at that bound leaves a fragment no replacement of the whole value can match. Where
+  `access.split_credential` detects one, the optional diagnostic is dropped. It is never
+  rendered, never exported and never written to a report, and nothing else about the
+  failure is lost — but a local diagnostic is occasionally given up to keep that guarantee.
+- **The model a request may name is the configured one, and only that one.** There is no
+  per-request model choice and none is planned here: the cache identity has to describe the
+  model that actually wrote the report, so a request naming any other model is refused.
+- **Request settings are exactly five fields.** `k`, `fetch`, `save`, `model` and
+  `key_source`. A new generation setting means extending `controller.REQUEST_SETTINGS` and
+  its validation deliberately, not adding a key to a dictionary.

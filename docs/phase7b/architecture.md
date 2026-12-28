@@ -259,11 +259,31 @@ them. The order was read off the implementation, not assumed, and
 | 17 | Failure recording and quota pauses | controller `_record_failure` builds the record and sets the pause; step 16 stores both together |
 
 Gate 0, added after independent review, is the request validation the interface used to be
-the only thing performing: a recognized mode, a nonempty trimmed question, the length
-limit, this deployment's retrieval settings and k range, provenance consistent with the
-key actually used, and the canonical request key. The quota pause for the request's
-credential scope is checked after the cache lookup, so an approved cached report stays
-available while that scope is paused. See `review-corrections.md`, finding 4.
+the only thing performing. It is `ResearchController.check_request`, the one authoritative
+request contract, plus the canonical-key comparison:
+
+- a recognized generation mode;
+- a question that is **text**, nonempty when trimmed, within the server's length limit;
+- exactly the five permitted settings fields — `k`, `fetch`, `save`, `model`, `key_source` —
+  with anything else refused rather than ignored, the identity's own reserved names
+  included;
+- each value checked for what it actually is before any conversion: `k` a real `int`
+  (`bool` excluded) in the inclusive range 4-20, `fetch` and `save` real booleans;
+- a model that is a nonempty string **and** the one
+  `requested_model(mode)` says this deployment will actually request, so the identity the
+  report is cached under describes the model that wrote it;
+- a key source consistent with the mode and the deployment;
+- this deployment's retrieval settings;
+- and the canonical request key.
+
+The same contract guards `build_request` — a request it refuses is given no key at all, so
+it can neither be serialized nor displace an existing report — and the public
+`serve_cached()`. A request's settings are a read-only view once it is built, so the
+configuration it runs with cannot be changed after it was validated and keyed.
+
+The quota pause for the request's credential scope is checked after the cache lookup, so an
+approved cached report stays available while that scope is paused. See
+`review-corrections.md`, findings 4, 8 and 9.
 
 Three paths deliberately bypass the terms check, because none of them sends anything: the
 session report lookup (3), the "already generated" toast, and the cached-report offer.

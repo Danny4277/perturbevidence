@@ -105,3 +105,20 @@ controller is driven through it for generation, provider failure, a cache hit, r
 pointer updates, stale pointer invalidation, deletion and clearing, and each test asserts
 the controller reached only declared methods. A persistent store satisfying these eleven
 methods needs no controller change. See `review-corrections.md`, finding 3.
+
+## What the second review round added
+
+Two things a persistent store will inherit, both settled here rather than left open:
+
+- **Identity is derived, never supplied, and it now includes the model actually
+  requested.** A Phase 7C store keyed on `ResearchRequest.key` and
+  `limits.CacheIdentity` cannot be given a report about one prediction, or from one model,
+  under another's identity — `serve_cached` and `run` both derive the identity from the
+  controller's own verified selection and configured model.
+- **A request is validated once, by one contract.** `check_request` is the only place a
+  request is judged, and a request it refuses carries no key, so a persistent store can
+  treat any keyed request it is handed as already valid. A conversational Phase 7C front
+  end that builds requests itself goes through `build_request` like any other caller.
+
+Still unauthorized and still absent: SQLite, any disk-backed store, filesystem persistence
+and conversational research.
