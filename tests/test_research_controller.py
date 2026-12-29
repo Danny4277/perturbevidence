@@ -37,7 +37,7 @@ from app import views as views_exports  # noqa: E402
 from app.access import LIVE, PERSONAL, PersonalKey  # noqa: E402
 from src.models.api_errors import classify, redact  # noqa: E402
 from src.models.embeddings import HashingEmbedder  # noqa: E402
-from src.models.llm import LLMError, MockLLMProvider  # noqa: E402
+from src.models.llm import GeminiProvider, LLMError, MockLLMProvider  # noqa: E402
 from src.pipelines import research_pipeline  # noqa: E402
 from src.pipelines.prediction_artifacts import PredictionRegistry  # noqa: E402
 from src.pipelines.prediction_selection import REFERENCE_ID, select_prediction  # noqa: E402
@@ -1974,3 +1974,383 @@ def test_a_cache_eligible_shared_request_that_fails_leaves_the_shared_cache_empt
     other = build(hosted=True, hosting=harness.hosting)
     offline["search"] = other.doubles.search
     assert other.controller.serve_cached(SUGGESTION, other.settings()) is None
+
+
+# ------------------------- H. the corrections of the third Phase 7B review round
+#
+# Three defects, each reproduced against 688b981 before it was corrected:
+#
+# 1. A provider diagnostic shortened *before* this application received it could leave a
+#    credential fragment behind that replacing whole values cannot find.
+# 2. ``access.safe_message`` collapsed whitespace before it replaced the known values,
+#    which rewrites a credential holding a tab or a run of spaces into a shape the stored
+#    value no longer matches.
+# 3. ``settings=None`` and a settings field named by something other than text still raised
+#    ``TypeError`` out of the controller.
+
+
+# --- finding 11: a diagnostic that was already truncated upstream
+
+
+#: Long enough to place across the provider's own 160-character bound and leave an
+#: unmistakable beginning behind, and of no recognised credential shape.
+UPSTREAM_MARKER = "SYNTHSECRETabcdefghijklmnopqrst"
+#: Surrounding text that appears nowhere in an ordinary report, so a one- or
+#: two-character fragment of the marker can be told apart from a coincidence. Every
+#: fragment assertion below looks for the fragment *in this frame*.
+FRAME = "ZQXJV{}VJXQZ"
+
+
+class _RaisingText:
+    """A provider response whose ``text`` property raises, as a blocked response does."""
+
+    def __init__(self, message: str) -> None:
+        self._message = message
+        self.candidates: list = []
+        self.model_version = "gemini-offline-fake"
+        self.usage_metadata = None
+
+    @property
+    def text(self) -> str:
+        raise ValueError(self._message)
+
+
+class FakeGenaiClient:
+    """An offline stand-in for ``genai.Client``, injected into the real provider.
+
+    No SDK, no transport, no network and no credential: ``generate_content`` returns an
+    object and never leaves this process. The point of using the **real**
+    :class:`~src.models.llm.GeminiProvider` around it is that the provider's own
+    composition and its own 160-character bound are what the test is about. A pre-made
+    ``LLMError`` would skip exactly the truncation being tested.
+    """
+
+    def __init__(self, message: str) -> None:
+        self.message = message
+        self.calls = 0
+        outer = self
+
+        class _Models:
+            def generate_content(self, **kwargs):
+                outer.calls += 1
+                return _RaisingText(outer.message)
+
+        self.models = _Models()
+
+
+def _with_gemini(harness: Harness, message: str, secrets: tuple[str, ...]) -> list:
+    """Point ``harness`` at the real provider over an offline client.
+
+    Returns the **clients**, not the providers: a personal provider is closed when the
+    request ends, which drops its client, so the clients are what a test can still ask
+    whether the provider path was really reached.
+    """
+    clients: list[FakeGenaiClient] = []
+
+    def make(*_a, **_kw):
+        client = FakeGenaiClient(message)
+        clients.append(client)
+        return GeminiProvider(model_id="gemini-offline-fake", client=client)
+
+    harness.controller.resources = replace(
+        harness.controller.resources,
+        provider=lambda name, model: make(),
+        personal_provider=lambda model, api_key: make(),
+        secret_values=lambda: list(secrets),
+    )
+    return clients
+
+
+def _fragments_in(text: str, marker: str = UPSTREAM_MARKER) -> list[int]:
+    """The lengths of every beginning of ``marker`` that survives inside the frame.
+
+    The frame is what makes a one-character fragment meaningful: ``"S"`` alone occurs all
+    over an ordinary report, and asserting on it would fail for the wrong reason.
+    """
+    return [n for n in range(1, len(marker) + 1) if FRAME.format(marker[:n]) in text]
+
+
+@pytest.mark.parametrize(
+    ("label", "padding"),
+    [("before the cutoff", 60), ("crossing the cutoff", 145), ("after the cutoff", 200)],
+)
+@pytest.mark.parametrize("mode", [LIVE, PERSONAL], ids=["shared", "personal"])
+def test_a_diagnostic_the_provider_shortened_reaches_no_surface(
+    offline, monkeypatch, caplog, capsys, label, padding, mode
+):
+    """Finding 11, the defect itself, through the real provider.
+
+    ``GeminiProvider`` composes ``"Gemini returned no text (...): <diagnostic>"`` around
+    text its own ``_short`` has already bounded to 160 characters, and that ``LLMError``
+    carries no classified failure, so nothing examined it for a cut. Reproduced before the
+    correction: a marker across that bound left **fifteen** characters in the report
+    summary, ``generation.error``, the stored failure message and both exports, in the
+    shared and the personal scope alike. The whole value was removed correctly, which is
+    why replacing whole values is not enough on its own.
+    """
+    secret = UPSTREAM_MARKER
+    personal = mode == PERSONAL
+    inner = "x" * padding + FRAME.format(secret) + " and some trailing provider detail"
+    harness = build(
+        hosted=True,
+        personal_key=secret if personal else None,
+        secrets=() if personal else (secret,),
+    )
+    offline["search"] = harness.doubles.search
+    clients = _with_gemini(harness, inner, () if personal else (secret,))
+
+    result = harness.run(SUGGESTION, mode=mode)
+
+    # The real provider path was reached: a provider was built and it called its client.
+    assert clients, "no provider was built: nothing was sanitized"
+    assert clients[0].calls == 1, "the provider never called its client"
+    assert result.requests_sent >= 1, "no attempt was counted"
+    assert result.status == "llm_error", "the report is not a provider failure"
+    stored = harness.store.load(result.key)
+    assert stored is not None, "no failed report was stored in the session"
+
+    surfaces = _surfaces(harness, result, secret)
+    surfaces["result message"] = result.message or ""
+    surfaces["logs"] = caplog.text
+    captured = capsys.readouterr()
+    surfaces["stdout"] = captured.out
+    surfaces["stderr"] = captured.err
+    for name, text in surfaces.items():
+        assert secret not in text, f"{mode} {label}: the whole marker reached the {name}"
+        assert _fragments_in(text) == [], (
+            f"{mode} {label}: fragments of lengths {_fragments_in(text)} reached the {name}"
+        )
+    assert len(harness.hosting.cache) == 0, "a failed report entered the shared cache"
+
+
+def test_no_fragment_length_at_all_survives_a_shortened_diagnostic(offline):
+    """Finding 11 over every cut position, so no fragment length is relied on.
+
+    The marker is walked across the provider's bound one character at a time, which puts
+    every beginning from 1 to 31 characters on the wrong side of the cut in turn —
+    including the lengths below ``access.MIN_FRAGMENT``, which the earlier
+    ``split_credential`` defence deliberately ignores.
+    """
+    secret = UPSTREAM_MARKER
+    seen: set[int] = set()
+    for padding in range(130, 130 + len(secret) + 2):
+        harness = build(hosted=True, secrets=(secret,))
+        offline["search"] = harness.doubles.search
+        _with_gemini(harness, "x" * padding + FRAME.format(secret) + " tail", (secret,))
+
+        result = harness.run(SUGGESTION)
+
+        assert result.status == "llm_error"
+        for name, text in _surfaces(harness, result, secret).items():
+            found = _fragments_in(text)
+            assert found == [], f"padding {padding}: fragments {found} reached the {name}"
+            seen.update(found)
+    assert seen == set(), "a fragment survived somewhere"
+
+
+def test_an_ordinary_response_text_failure_is_still_reported(offline):
+    """Finding 11 must not silence an ordinary diagnostic. A provider failure whose text
+    quotes no credential and was short enough not to be cut is reported as it was."""
+    harness = build(hosted=True, secrets=("an-unrelated-synthetic-secret-00",))
+    offline["search"] = harness.doubles.search
+    _with_gemini(harness, "the response had no text part", ("an-unrelated-synthetic-secret-00",))
+
+    result = harness.run(SUGGESTION)
+
+    assert result.status == "llm_error"
+    error = result.report.generation.error or ""
+    assert "Gemini returned no text" in error, "an ordinary provider diagnostic was lost"
+    assert access.WITHHELD_DIAGNOSTIC not in error, "a diagnostic was withheld needlessly"
+
+
+def test_a_diagnostic_the_provider_shortened_is_withheld_in_one_fixed_description(offline):
+    """Finding 11's replacement is a fixed description, not a cleaned-up version of the
+    text: there is nothing left of the provider's diagnostic to read."""
+    secret = UPSTREAM_MARKER
+    harness = build(hosted=True, secrets=(secret,))
+    offline["search"] = harness.doubles.search
+    _with_gemini(harness, "x" * 145 + FRAME.format(secret) + " tail", (secret,))
+
+    result = harness.run(SUGGESTION)
+
+    stored = harness.store.load(result.key)
+    assert stored.failure.message == access.WITHHELD_DIAGNOSTIC
+    assert access.WITHHELD_DIAGNOSTIC in (result.report.generation.error or "")
+    assert "xxxx" not in (result.report.generation.error or ""), "the diagnostic was kept"
+
+
+def test_a_classified_api_failure_keeps_its_own_allowlisted_message(offline):
+    """Finding 11 must leave a recognized classification exactly as it was: its message is
+    composed by the classifier from an allowlist and was never truncated."""
+    failure = llm_failure("429-daily-quota-failure.json").failure
+    error = LLMError(failure.message, retryable=failure.retryable, failure=failure)
+    harness = build(doubles=Doubles(responses=[error]), hosted=True, personal_key=FAKE_KEY)
+    offline["search"] = harness.doubles.search
+
+    result = harness.run(mode=PERSONAL)
+
+    recorded = harness.store.load(result.key).failure
+    assert recorded.message == failure.message, "an allowlisted message was replaced"
+    assert access.WITHHELD_DIAGNOSTIC not in recorded.message
+    assert recorded.failure.kind == "daily_quota"
+    assert recorded.failure.retryable == failure.retryable
+    assert recorded.failure.resets_at == failure.resets_at
+    assert recorded.failure.shows_reset_time, "the reset information was lost"
+    # The quota pause the classification sets still happens.
+    assert access.active_pause(harness.state["pauses"], access.PERSONAL_SCOPE) is not None
+
+
+def test_a_hosting_limit_keeps_its_reason_through_the_boundary(offline):
+    """Finding 11 must not disturb this application's own limits: a ``HostingLimit`` is an
+    ``LLMError`` too, and its ``reason`` is what the interface renders."""
+    harness = build(hosted=True, shared_daily_requests=1, secrets=(UPSTREAM_MARKER,))
+    offline["search"] = harness.doubles.search
+    assert harness.hosting.budget.reserve(), "the day's one request should be available"
+
+    result = harness.run(SUGGESTION)
+
+    assert result.kind == controller.REFUSED
+    assert result.notice is not None and result.notice.kind == "hosting_budget"
+    assert harness.doubles.providers == [], "a provider was built after the budget ran out"
+
+
+# --- finding 12: known values are replaced before the text is normalized
+
+
+@pytest.mark.parametrize(
+    ("label", "secret"),
+    [
+        ("a tab", "SYNTHSECRET\tWITH\tTABS\tvalue0"),
+        ("runs of spaces", "SYNTHSECRET  WITH  RUNS  value0"),
+        ("a newline", "SYNTHSECRET\nACROSS\nLINES\nvalue0"),
+        ("mixed whitespace", "SYNTHSECRET \t\n MIXED \t value0"),
+    ],
+)
+def test_a_credential_holding_whitespace_is_replaced_in_both_its_shapes(label, secret):
+    """Finding 12. ``safe_message`` collapsed whitespace before it replaced the known
+    values, so a credential holding a tab or a run of spaces arrived at the diagnostic in a
+    normalized shape the stored value no longer matched.
+
+    Reproduced before the correction: the exact value was gone, but
+    ``SYNTHSECRET WITH TABS value0`` was there in full.
+    """
+    normalized = " ".join(secret.split())
+    assert normalized != secret, "the fixture must actually change under normalization"
+
+    message = access.safe_message(f"the upstream said {secret} and stopped", [secret])
+
+    assert secret not in message, f"{label}: the credential survived"
+    assert normalized not in message, f"{label}: the credential survived in normalized form"
+    assert "[redacted]" in message, f"{label}: nothing was replaced at all"
+    assert "the upstream said" in message, "the surrounding text was lost"
+
+
+def test_a_credential_holding_whitespace_reaches_no_report_surface(offline):
+    """Finding 12 through a whole generation, not only the helper."""
+    secret = "SYNTHSECRET\tWITH\tTABS\tvalue0"
+    quoted = f"rejected: key={secret} (see the docs)"
+    failure = llm_failure("503-unavailable.json").failure
+    error = LLMError(quoted, retryable=failure.retryable, failure=replace(failure, detail=quoted))
+    harness = build(doubles=Doubles(responses=[error]), hosted=True, secrets=(secret,))
+    offline["search"] = harness.doubles.search
+
+    result = harness.run()
+
+    assert result.requests_sent >= 1 and result.status == "llm_error"
+    normalized = " ".join(secret.split())
+    for name, text in _surfaces(harness, result, secret).items():
+        assert secret not in text, f"the credential reached the {name}"
+        assert normalized not in text, f"its normalized form reached the {name}"
+
+
+# --- finding 13: the settings container itself
+
+
+@pytest.mark.parametrize(
+    ("label", "settings"),
+    [
+        ("none at all", None),
+        ("a list of pairs", [("k", 12)]),
+        ("a string", "k=12"),
+        ("an integer", 7),
+        ("a field named by an integer", {0: 1, **dict(limits.APPROVED_SETTINGS)}),
+        (
+            "string and integer field names mixed",
+            {**dict(limits.APPROVED_SETTINGS), 7: "x", "model": "mock-model"},
+        ),
+    ],
+)
+def test_a_settings_container_this_application_cannot_read_is_refused(offline, label, settings):
+    """Finding 13. Reproduced before the correction: ``settings=None`` raised
+    ``TypeError: 'NoneType' object is not iterable``, and a field name that is not text
+    raised ``TypeError: sequence item 0: expected str instance, int found`` from the join
+    that builds the refusal message. The container is now judged before anything iterates,
+    converts, sorts, joins, hashes or serializes it.
+    """
+    h = hosted_harness(offline)
+
+    result = h.controller.run(h.controller.build_request(QUESTION, settings, LIVE))
+
+    assert result.kind == controller.REFUSED, label
+    assert result.key == "", f"{label}: a malformed request was given a key"
+    _assert_nothing_was_spent(h, label)
+
+
+@pytest.mark.parametrize(
+    ("label", "settings"),
+    [
+        ("none at all", None),
+        ("a string", "k=12"),
+        ("a field named by an integer", {0: 1, **dict(limits.APPROVED_SETTINGS)}),
+    ],
+)
+def test_the_public_cache_path_refuses_an_unreadable_settings_container(offline, label, settings):
+    """Finding 13 on the other public path, which also stores into the session."""
+    h = hosted_harness(offline)
+
+    assert h.controller.serve_cached(SUGGESTION, settings) is None, label
+    assert h.store.list() == [], f"{label}: the cache path stored a report"
+    assert h.store.current_key(LIVE) is None, f"{label}: the cache path moved the pointer"
+
+
+@pytest.mark.parametrize(
+    ("label", "settings"),
+    [
+        ("none at all", None),
+        ("a field named by an integer", {0: 1, **dict(limits.APPROVED_SETTINGS)}),
+    ],
+)
+def test_an_unreadable_settings_container_never_displaces_an_existing_report(
+    offline, label, settings
+):
+    """Finding 13. A refused request must leave a valid report, its digest and its pointer
+    exactly as they were."""
+    h = hosted_harness(offline)
+    good = h.run(SUGGESTION)
+    assert good.kind == controller.GENERATED
+    before = h.store.load(good.key)
+    pointer = h.store.current_key(LIVE)
+    spent = h.hosting.budget.used
+
+    bad = h.controller.run(h.controller.build_request(SUGGESTION, settings, LIVE))
+
+    assert bad.kind == controller.REFUSED, label
+    after = h.store.load(good.key)
+    assert after is not None and after.report is before.report, f"{label}: the report changed"
+    assert after.digest == before.digest, f"{label}: the prediction digest changed"
+    assert h.store.current_key(LIVE) == pointer, f"{label}: the pointer moved"
+    assert h.store.list() == [good.key], f"{label}: another slot was occupied"
+    assert h.hosting.budget.used == spent, f"{label}: the budget was charged"
+
+
+def test_a_valid_request_is_unaffected_and_its_settings_stay_read_only(offline):
+    """Finding 13 must change nothing for a request this application can read."""
+    h = hosted_harness(offline)
+
+    request = h.controller.build_request(SUGGESTION, h.settings(), LIVE)
+
+    assert h.controller.validate(request) is None
+    with pytest.raises(TypeError):
+        request.settings["k"] = 20
+    result = h.controller.run(request)
+    assert result.kind == controller.GENERATED and result.report.status == "complete"

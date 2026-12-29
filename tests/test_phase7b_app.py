@@ -22,9 +22,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app import controller, report_store, resources  # noqa: E402
+from app import access, controller, report_store, resources  # noqa: E402
 from src.models.api_errors import classify  # noqa: E402
-from src.models.llm import LLMError  # noqa: E402
+from src.models.llm import GeminiProvider, LLMError  # noqa: E402
 from tests.test_api_errors import APIError, load  # noqa: E402
 from tests.test_phase7b_characterization import (  # noqa: E402,F401  (fixtures)
     OWN_QUESTION,
@@ -37,7 +37,12 @@ from tests.test_phase7b_characterization import (  # noqa: E402,F401  (fixtures)
     registry,
     shown,
 )
-from tests.test_research_controller import llm_failure  # noqa: E402
+from tests.test_research_controller import (  # noqa: E402
+    FRAME,
+    UPSTREAM_MARKER,
+    FakeGenaiClient,
+    llm_failure,
+)
 
 #: Shaped like a Gemini key, but fabricated and used only against offline doubles.
 FAKE_KEY = "AIza" + "FAKEfake" * 4 + "00"
@@ -542,3 +547,52 @@ def test_a_stored_failures_structured_fields_hold_no_credential(doubles, monkeyp
     assert recorded.kind == classified.kind == "daily_quota"
     assert recorded.shows_reset_time, "the reset information was lost"
     assert STRUCTURED_MARKER not in page_text(at)
+
+
+# ------------------------------ 10. the corrections of the third Phase 7B review round
+
+
+def test_a_diagnostic_the_provider_shortened_shows_a_safe_message_to_the_researcher(
+    doubles, monkeypatch, caplog, capsys
+):
+    """Finding 11, through the running application and with the **real** provider.
+
+    ``GeminiProvider`` composes its message around a diagnostic it has already bounded to
+    160 characters, so a credential across that bound leaves a beginning behind that
+    replacing the whole value cannot find. The client here is an offline fake: nothing
+    leaves this process and no credential is read. What the researcher is shown instead is
+    the application's own fixed description, with no part of the provider's text in it.
+    """
+    secret = UPSTREAM_MARKER
+    monkeypatch.setenv("GEMINI_API_KEY", secret)
+    resources.hosting.clear()
+    assert secret in resources.secret_values(), "the marker is not the configured value"
+    inner = "x" * 145 + FRAME.format(secret) + " and some trailing provider detail"
+    clients: list = []
+
+    def provider(name, model):
+        client = FakeGenaiClient(inner)
+        clients.append(client)
+        return GeminiProvider(model_id="gemini-offline-fake", client=client)
+
+    monkeypatch.setattr(resources, "provider", provider)
+    at = app()
+    ask(at)
+
+    assert clients and clients[0].calls == 1, "the real provider path was not reached"
+    key = at.session_state["current"]["live"]
+    report = at.session_state["reports"][key]
+    assert report.status == "llm_error", "the failure did not actually happen"
+    assert at.session_state["failures"][key] is not None, "no failure was recorded"
+
+    # The researcher sees the application's own description, not a cleaned-up fragment.
+    error = report.generation.error or ""
+    assert error == access.WITHHELD_DIAGNOSTIC, "the provider's own text was kept"
+    assert access.WITHHELD_DIAGNOSTIC in page_text(at), "the page says nothing useful"
+    assert "xxxx" not in page_text(at), "the shortened diagnostic reached the page"
+
+    surfaces = [*_surfaces(at, "live", caplog, capsys), error]
+    for surface in surfaces:
+        assert secret not in surface, "the whole marker reached a visible surface"
+        found = [n for n in range(1, len(secret) + 1) if FRAME.format(secret[:n]) in surface]
+        assert found == [], f"fragments of lengths {found} reached a visible surface"
