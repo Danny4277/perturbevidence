@@ -138,6 +138,49 @@ def test_gemini_does_not_retry_confirmed_daily_exhaustion():
     assert provider.last_failure is info.value.failure
 
 
+def test_gemini_retains_the_last_failure_by_default():
+    """Phase 7B.1: the default is what it always was, for standalone callers.
+
+    ``scripts/research_report.py --show-error-detail`` reads this attribute after the run,
+    so it stays populated unless a caller asks otherwise.
+    """
+    provider, _ = _provider([APIError(400, "bad request")], max_retries=0)
+    with pytest.raises(LLMError) as info:
+        provider.generate_json(system="s", prompt="p", schema={})
+    assert provider.last_failure is info.value.failure
+    assert provider.last_failure.http_status == 400
+
+
+def test_gemini_retains_nothing_when_a_caller_disables_retention():
+    """Phase 7B.1: ``retain_last_failure=False`` leaves the attribute untouched, while the
+    classification still reaches the caller through the ``LLMError``."""
+    provider, models = _provider(
+        [APIError(400, "bad request")], max_retries=0, retain_last_failure=False
+    )
+    with pytest.raises(LLMError) as info:
+        provider.generate_json(system="s", prompt="p", schema={})
+    assert provider.last_failure is None
+    assert info.value.failure is not None and info.value.failure.http_status == 400
+    assert not info.value.retryable and "400" in str(info.value)
+    assert len(models.calls) == 1
+
+
+def test_disabled_retention_does_not_change_retry_behaviour():
+    """The retry decision is taken from the local classification, not the attribute."""
+    provider, models = _provider(
+        [APIError(429), APIError(503), _response()], retain_last_failure=False
+    )
+    assert provider.generate_json(system="s", prompt="p", schema={}).text
+    assert len(models.calls) == 3, "retries changed when retention was disabled"
+    assert provider.last_failure is None
+
+    provider, models = _provider([APIError(500)] * 3, max_retries=2, retain_last_failure=False)
+    with pytest.raises(LLMError) as info:
+        provider.generate_json(system="s", prompt="p", schema={})
+    assert info.value.retryable and len(models.calls) == 3
+    assert provider.last_failure is None
+
+
 def test_gemini_failure_messages_are_redacted_and_bounded():
     leaky = APIError(429, "quota exceeded for key AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
     provider, _ = _provider([leaky], max_retries=0)

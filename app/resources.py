@@ -157,8 +157,20 @@ def provider(name: str, model: str) -> LLMProvider:
     """
     if name == "gemini":
         key = hosting_mode.first_setting(hosting_mode.GEMINI_KEY_NAMES, os.environ, secrets())
-        return GeminiProvider(model, api_key=key) if key else GeminiProvider(model)
-    return get_provider(name, model)
+        # ``retain_last_failure=False`` on both construction paths: this provider is
+        # process-cached and shared by every session, so a classified failure kept on it
+        # would outlive the request that produced it and the session that caused it. The
+        # application reads failures from ``app.access.FailureRecorder``, which holds a
+        # sanitized copy per request, and never from the provider.
+        if key:
+            return GeminiProvider(model, api_key=key, retain_last_failure=False)
+        return GeminiProvider(model, retain_last_failure=False)
+    # The same for the fallback. ``get_provider`` accepts spellings this branch does not --
+    # it lowercases the name and resolves an empty one from the environment -- so
+    # ``provider("Gemini", ...)`` or ``provider("", ...)`` reaches a real Gemini provider
+    # through here. Passing the argument on keeps one invariant with no spelling in it:
+    # every provider built through an application factory has retention disabled.
+    return get_provider(name, model, retain_last_failure=False)
 
 
 def personal_provider(model: str, api_key: str) -> LLMProvider:
@@ -168,8 +180,12 @@ def personal_provider(model: str, api_key: str) -> LLMProvider:
     process, and its arguments would become a cache key. The caller builds this per
     Generate press and drops it; the key goes to this provider's own client and nowhere
     else, and the environment is neither read nor written.
+
+    ``retain_last_failure=False`` for the same reason as the shared provider: nothing in
+    the application reads the attribute, and a visitor's own failure has no business
+    outliving the request even on a provider that is closed at the end of it.
     """
-    return GeminiProvider(model, api_key=api_key)
+    return GeminiProvider(model, api_key=api_key, retain_last_failure=False)
 
 
 @st.cache_resource(show_spinner=False)
