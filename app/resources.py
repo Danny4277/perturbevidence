@@ -165,7 +165,12 @@ def provider(name: str, model: str) -> LLMProvider:
         if key:
             return GeminiProvider(model, api_key=key, retain_last_failure=False)
         return GeminiProvider(model, retain_last_failure=False)
-    return get_provider(name, model)
+    # The same for the fallback. ``get_provider`` accepts spellings this branch does not --
+    # it lowercases the name and resolves an empty one from the environment -- so
+    # ``provider("Gemini", ...)`` or ``provider("", ...)`` reaches a real Gemini provider
+    # through here. Passing the argument on keeps one invariant with no spelling in it:
+    # every provider built through an application factory has retention disabled.
+    return get_provider(name, model, retain_last_failure=False)
 
 
 def personal_provider(model: str, api_key: str) -> LLMProvider:

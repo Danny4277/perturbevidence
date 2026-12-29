@@ -425,15 +425,27 @@ class MockLLMProvider:
         )
 
 
-def get_provider(name: str | None = None, model: str | None = None) -> LLMProvider:
-    """Provider from arguments, else ``BIOCOPILOT_LLM_PROVIDER``/``_MODEL``, else Gemini."""
+def get_provider(
+    name: str | None = None,
+    model: str | None = None,
+    *,
+    retain_last_failure: bool = True,
+) -> LLMProvider:
+    """Provider from arguments, else ``BIOCOPILOT_LLM_PROVIDER``/``_MODEL``, else Gemini.
+
+    ``retain_last_failure`` is forwarded to a :class:`GeminiProvider` and defaults, as the
+    provider itself does, to keeping :attr:`GeminiProvider.last_failure`. A caller whose
+    provider is shared between requests or sessions passes ``False``; the application's
+    factories do, including when they resolve a name through here. The mock provider has no
+    such attribute and ignores it.
+    """
     name = (name or os.environ.get(ENV_PROVIDER) or DEFAULT_PROVIDER).lower()
     if name not in DEFAULT_MODELS:
         supported = ", ".join(sorted(DEFAULT_MODELS))
         raise ValueError(f"unknown LLM provider {name!r} (supported: {supported})")
     model = model or os.environ.get(ENV_MODEL) or DEFAULT_MODELS[name]
     if name == "gemini":
-        return GeminiProvider(model)
+        return GeminiProvider(model, retain_last_failure=retain_last_failure)
     from src.pipelines.schemas import empty_llm_report
 
     canned = empty_llm_report(

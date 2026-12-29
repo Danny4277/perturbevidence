@@ -117,7 +117,60 @@ attempt. Several sequential failures of different kinds leave `None` each time.
 `tests/test_provider_diagnostic_retention.py` carries the positive control: the same two
 fixtures against a **default** provider, asserting the classification is kept, is the same
 object, and genuinely holds the marker fragment. Without that control the absence
-assertions would prove nothing — the lesson of Phase 7B finding 15.
+assertions would prove nothing — the lesson of Phase 7B finding 15. Each case below that
+asserts an absence also asserts, first, that the fragment really was in the text it was
+given.
+
+## Corrections after independent review
+
+Two bounded corrections, each reproduced before being made.
+
+### 1. The factory contract had a spelling in it
+
+`resources.provider` built a Gemini provider itself for the exact name `"gemini"` and
+otherwise delegated to `get_provider`, which lowercases the name and resolves an empty one
+from the environment -- so the delegating path reached a real Gemini provider too, built
+with the argument absent. Reproduced over 31 synthetic marker truncation positions and two
+classified fixtures, each followed by a successful request:
+
+| Call | Before | After |
+|---|---|---|
+| `resources.provider("gemini", model)` | 0/62 retained | 0/62 |
+| `resources.provider("Gemini", model)` | **62/62 retained** | 0/62 |
+| `resources.provider("GEMINI", model)` | **62/62 retained** | 0/62 |
+| `resources.provider("", model)`, Gemini configured | **62/62 retained** | 0/62 |
+
+The UI normalizes the name before calling the factory, so this was a factory-contract gap
+with no production exposure.
+
+`get_provider` now takes the same keyword-only `retain_last_failure: bool = True` and
+forwards it when it builds a `GeminiProvider`; the fallback in `resources.provider` passes
+`False`. The invariant now has no spelling in it: **every provider an application factory
+builds has retention disabled.** Name normalization, environment resolution, key
+precedence, mock behaviour, unknown-provider rejection, caching and the standalone default
+are unchanged, and each is asserted.
+
+### 2. The CLI test asserted nothing
+
+`test_the_cli_reads_last_failure_from_a_provider_that_still_retains_one` matched source
+strings, called `get_provider` with the *mock* provider, and separately built a provider of
+its own. With the CLI's diagnostic output disabled outright it still passed.
+
+It is replaced by a behavioural test that calls `scripts/research_report.main()` with
+`--provider gemini`, over the real `get_provider` and the real `GeminiProvider`, with only
+`genai.Client` replaced by an offline fake raising one classified failure. Nothing in the
+script changed. It asserts the provider is a real Gemini provider built with the default
+retention and that it actually took the failure, that the exit status is 1, that the
+diagnostic appears in stderr **only** with `--show-error-detail`, and that it never reaches
+stdout or either written report.
+
+A negative control ships with it, suppressing the stream the CLI writes to and asserting
+the diagnostic does not appear. Demonstrated separately, against a working copy that was
+restored and never committed: disabling the CLI's output makes the new test fail, where the
+old one passed. Reverting the factory fallback makes four of the factory tests fail.
+
+The unscoped `os.environ.setdefault("GEMINI_API_KEY", ...)` is gone; every fabricated
+environment value now goes through `monkeypatch.setenv` and is restored after the test.
 
 ## Remaining limitations
 
@@ -129,3 +182,6 @@ assertions would prove nothing — the lesson of Phase 7B finding 15.
   application provider; it will simply be `None`.
 - This addresses retention on the provider object only. The application's own sanitization
   boundary, and its limitations, are unchanged (`docs/phase7b/limitations.md`).
+- The invariant is enforced at each factory, not by the type. A future factory that builds
+  a `GeminiProvider` without passing `retain_last_failure=False` would retain again; what
+  the tests check is the two factories that exist and every provider name they accept.
