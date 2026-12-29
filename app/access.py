@@ -662,6 +662,48 @@ def scrub_all(text: str, secrets: Iterable[str | None]) -> str:
 #: Shorter than this a tail is indistinguishable from ordinary text.
 MIN_FRAGMENT = 8
 
+#: The character ``api_errors.redact`` appends when it cuts text at its length bound. Its
+#: presence in text the application did not bound itself means something was removed
+#: upstream -- and whatever was removed could have been the rest of a credential.
+TRUNCATION_MARK = "\u2026"
+
+#: What the application says in place of a provider diagnostic it cannot vouch for. A
+#: diagnostic that reached this boundary already shortened may hold the beginning of a
+#: credential whose remainder was cut away, and no replacement of a whole value, and no
+#: minimum fragment length, can reliably find it. The application does not try: it withholds
+#: the text. Nothing the application acts on travels in this string -- the classification,
+#: the retryability, the hosting-limit reason, the quota information and the reset time are
+#: all carried as fields beside it, and none of them is touched.
+WITHHELD_DIAGNOSTIC = (
+    "Gemini did not return a usable response. The provider's own diagnostic had already "
+    "been shortened before this application received it, so it cannot be shown safely and "
+    "has been withheld."
+)
+
+
+def secret_variants(secrets: Iterable[str | None]) -> tuple[str, ...]:
+    """``secrets``, each also in the form it takes once whitespace has been collapsed.
+
+    Text passes through whitespace normalization on its way to a message, so a credential
+    holding a tab or a run of spaces appears there in a shape the stored value does not
+    match. Both shapes are replaced, and both are exact known values: this widens what is
+    looked for, never how it is looked for.
+    """
+    out: list[str] = []
+    for secret in secrets:
+        if not secret:
+            continue
+        out.append(secret)
+        collapsed = " ".join(secret.split())
+        if collapsed and collapsed != secret:
+            out.append(collapsed)
+    return tuple(out)
+
+
+def truncated_upstream(text: str) -> bool:
+    """Whether ``text`` carries a diagnostic that was cut before it reached this process."""
+    return TRUNCATION_MARK in text
+
 
 def split_credential(
     text: str, secrets: Iterable[str | None], min_fragment: int = MIN_FRAGMENT
@@ -688,14 +730,22 @@ def split_credential(
 def safe_message(text: Any, secrets: Iterable[str | None], limit: int = 300) -> str:
     """One bounded message built from untrusted text, with every known credential gone.
 
-    The order matters and is the point of this helper: the known values are replaced
-    **before** whitespace is collapsed and the text is truncated, so a credential can
-    never be cut in half and leave a visible prefix that no later replacement can match.
-    ``api_errors.redact`` then applies the existing generic, shape-based defence and the
-    length bound to what is left.
+    The order matters and is the point of this helper. The known values are replaced in
+    the text **exactly as it arrived**, before a single character of it is changed: only
+    then is whitespace collapsed, and only then is the length bound applied. Collapsing
+    first -- as this did -- rewrites a credential that holds a tab or a run of spaces into
+    a shape the stored value no longer matches, and truncating first can cut a credential
+    in half and leave a prefix no later replacement can find.
+
+    Both shapes of every value are replaced, and the replacement runs again after the
+    collapse and again after the bound, so neither the original nor its normalized form
+    can reach the result. ``api_errors.redact`` still applies the existing generic,
+    shape-based defence and the length bound to what is left.
     """
-    kept = tuple(secrets)
-    return scrub_all(redact(scrub_all(" ".join(str(text).split()), kept), limit), kept)
+    kept = secret_variants(secrets)
+    cleaned = scrub_all(str(text), kept)  # the raw text first: nothing has been changed yet
+    cleaned = scrub_all(" ".join(cleaned.split()), kept)  # then once whitespace is collapsed
+    return scrub_all(redact(cleaned, limit), kept)
 
 
 class FailureRecorder:
@@ -751,12 +801,27 @@ class FailureRecorder:
         self._before_attempt = chained
 
     @property
-    def _secrets(self) -> tuple[str | None, ...]:
-        return (self._secret, *self._extra_secrets)
+    def _secrets(self) -> tuple[str, ...]:
+        return secret_variants((self._secret, *self._extra_secrets))
 
     def sanitize(self, text: str) -> str:
         """``text`` with every credential this request can see replaced."""
         return scrub_all(text, self._secrets)
+
+    def vouch(self, text: str) -> str:
+        """``text`` if this boundary can vouch for it, else the withheld description.
+
+        A provider composes some of its messages around a diagnostic it has already
+        shortened, and the part that was cut away may have been the rest of a credential.
+        Replacing whole values cannot find what is left, and no minimum fragment length is
+        safe: a three-character beginning of a key is still a beginning of a key. So where
+        the text shows that something was cut before this application received it, the
+        application does not try to clean it -- it does not show it.
+        """
+        cleaned = self.sanitize(text)
+        if truncated_upstream(cleaned):
+            return WITHHELD_DIAGNOSTIC
+        return cleaned
 
     def sanitize_failure(self, failure: ApiFailure) -> ApiFailure:
         """``failure`` with every field that can carry upstream text sanitized.
@@ -772,7 +837,10 @@ class FailureRecorder:
         """
         return replace(
             failure,
-            message=self.sanitize(failure.message),
+            # ``vouch`` rather than ``sanitize``: ``ApiFailure.message`` is allowlisted and
+            # composed by the classifier, so this changes nothing in practice, but a
+            # message that ever did carry a shortened diagnostic would be withheld too.
+            message=self.vouch(failure.message),
             detail=self.sanitize_detail(failure.detail),
             reason=self.sanitize(failure.reason) if failure.reason else failure.reason,
             quota_id=self.sanitize(failure.quota_id) if failure.quota_id else failure.quota_id,
@@ -812,7 +880,13 @@ class FailureRecorder:
             if failure is not None:
                 failure = self.sanitize_failure(failure)
             self.failure = failure
-            self.error_message = self.sanitize(str(e))
+            # ``vouch``, not ``sanitize``: a provider may wrap a diagnostic it has already
+            # shortened, and a credential cut at that point leaves a prefix that replacing
+            # the whole value cannot remove. Where that is so, the text is withheld rather
+            # than cleaned, here -- before the research pipeline copies it into the
+            # report's ``generation.error`` and, through it, into the report's summary --
+            # and the same text becomes this session's recorded failure message.
+            self.error_message = self.vouch(str(e))
             # Sanitize the exception **itself** before it travels any further. The research
             # pipeline catches ``LLMError`` and writes ``str(e)`` into the report's
             # ``generation.error`` and, through it, into the report's own summary, which

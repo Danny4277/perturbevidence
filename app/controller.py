@@ -89,6 +89,8 @@ MISMATCHED_MODEL = (
 )
 NO_CONFIGURED_MODEL = "No model is configured for {mode!r} generation on this deployment."
 BAD_QUESTION = "A research question has to be text."
+BAD_SETTINGS = "The request settings have to be a mapping of named generation settings."
+BAD_SETTING_NAME = "A request's settings may only be named by text."
 
 #: Exactly the generation settings a request may carry. Anything else -- an unknown
 #: configuration field, or one of the names the request identity reserves for itself --
@@ -120,7 +122,12 @@ class ResearchRequest:
         # changed after it was validated and keyed. Without this a caller could validate a
         # request and then edit its settings, and what ran would disagree with the identity
         # the report is stored and cached under.
-        object.__setattr__(self, "settings", MappingProxyType(dict(self.settings)))
+        #
+        # Something that is not a mapping at all is left exactly as it arrived rather than
+        # converted: ``dict(None)`` raises, and this runs before anything has judged the
+        # request. ``check_request`` refuses it, with a message, as gate 0.
+        if isinstance(self.settings, Mapping):
+            object.__setattr__(self, "settings", MappingProxyType(dict(self.settings)))
 
     @property
     def personal(self) -> bool:
@@ -416,7 +423,9 @@ class ResearchController:
         existing report's key nor move its current pointer. :meth:`validate` then refuses
         it with the reason, so the caller sees why rather than a traceback.
         """
-        settings = dict(settings)
+        # Not converted first: ``dict(settings)`` is itself one of the things that can
+        # fail, so the contract judges the container as it arrived and ``ResearchRequest``
+        # makes its own read-only copy once there is something copyable to copy.
         safe = self.check_request(question, settings, mode) is None
         return ResearchRequest(
             # Kept exactly as it arrived, even when it is not text: ``check_request``
@@ -586,6 +595,14 @@ class ResearchController:
         too_long = self.question_too_long(question)
         if too_long is not None:
             return ResearchResult(kind=REFUSED, key=key, notice=too_long)
+
+        # The container itself, before anything iterates, converts, sorts, joins, hashes or
+        # serializes it. ``settings=None`` and a settings field named by something other
+        # than text each used to raise ``TypeError`` out of the controller.
+        if not isinstance(settings, Mapping):
+            return self._refuse(key, BAD_SETTINGS)
+        if any(not isinstance(name, str) for name in settings):
+            return self._refuse(key, BAD_SETTING_NAME)
 
         missing = [name for name in REQUEST_SETTINGS if name not in settings]
         if missing:
