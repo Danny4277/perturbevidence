@@ -21,13 +21,13 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
 from app.content import REPO_URL
-from src.models.api_errors import ApiFailure
+from src.models.api_errors import ApiFailure, redact
 from src.models.llm import LLMError, LLMResponse
 
 ENV_HOSTED = "BIOCOPILOT_HOSTED"
@@ -647,6 +647,81 @@ def scrub(text: str, secret: str | None) -> str:
     return text.replace(secret, "[redacted]") if secret else text
 
 
+def scrub_all(text: str, secrets: Iterable[str | None]) -> str:
+    """``text`` with every one of ``secrets`` replaced.
+
+    A targeted replacement of known credential values, never a pattern: it cannot touch an
+    identifier, a hash or any other legitimate content that merely looks sensitive.
+    """
+    for secret in secrets:
+        text = scrub(text, secret)
+    return text
+
+
+#: The character ``api_errors.redact`` appends when it cuts text at its length bound. Its
+#: presence in text the application did not bound itself means something was removed
+#: upstream -- and whatever was removed could have been the rest of a credential.
+TRUNCATION_MARK = "\u2026"
+
+#: What the application says in place of a provider diagnostic it cannot vouch for. A
+#: diagnostic that reached this boundary already shortened may hold the beginning of a
+#: credential whose remainder was cut away, and no replacement of a whole value, and no
+#: minimum fragment length, can reliably find it. The application does not try: it withholds
+#: the text. Nothing the application acts on travels in this string -- the classification,
+#: the retryability, the hosting-limit reason, the quota information and the reset time are
+#: all carried as fields beside it, and none of them is touched.
+WITHHELD_DIAGNOSTIC = (
+    "Gemini did not return a usable response. The provider's own diagnostic had already "
+    "been shortened before this application received it, so it cannot be shown safely and "
+    "has been withheld."
+)
+
+
+def secret_variants(secrets: Iterable[str | None]) -> tuple[str, ...]:
+    """``secrets``, each also in the form it takes once whitespace has been collapsed.
+
+    Text passes through whitespace normalization on its way to a message, so a credential
+    holding a tab or a run of spaces appears there in a shape the stored value does not
+    match. Both shapes are replaced, and both are exact known values: this widens what is
+    looked for, never how it is looked for.
+    """
+    out: list[str] = []
+    for secret in secrets:
+        if not secret:
+            continue
+        out.append(secret)
+        collapsed = " ".join(secret.split())
+        if collapsed and collapsed != secret:
+            out.append(collapsed)
+    return tuple(out)
+
+
+def truncated_upstream(text: str) -> bool:
+    """Whether ``text`` carries a diagnostic that was cut before it reached this process."""
+    return TRUNCATION_MARK in text
+
+
+def safe_message(text: Any, secrets: Iterable[str | None], limit: int = 300) -> str:
+    """One bounded message built from untrusted text, with every known credential gone.
+
+    The order matters and is the point of this helper. The known values are replaced in
+    the text **exactly as it arrived**, before a single character of it is changed: only
+    then is whitespace collapsed, and only then is the length bound applied. Collapsing
+    first -- as this did -- rewrites a credential that holds a tab or a run of spaces into
+    a shape the stored value no longer matches, and truncating first can cut a credential
+    in half and leave a prefix no later replacement can find.
+
+    Both shapes of every value are replaced, and the replacement runs again after the
+    collapse and again after the bound, so neither the original nor its normalized form
+    can reach the result. ``api_errors.redact`` still applies the existing generic,
+    shape-based defence and the length bound to what is left.
+    """
+    kept = secret_variants(secrets)
+    cleaned = scrub_all(str(text), kept)  # the raw text first: nothing has been changed yet
+    cleaned = scrub_all(" ".join(cleaned.split()), kept)  # then once whitespace is collapsed
+    return scrub_all(redact(cleaned, limit), kept)
+
+
 class FailureRecorder:
     """Wraps a provider for one request and keeps the classification of its failure.
 
@@ -662,6 +737,7 @@ class FailureRecorder:
         before_attempt: Any = None,
         deadline_s: float | None = None,
         clock: Any = time.monotonic,
+        extra_secrets: Sequence[str] = (),
     ):
         self._inner = inner
         # The whole report's time for Gemini, from its first request: retries and a
@@ -677,6 +753,10 @@ class FailureRecorder:
         # A personal key, only to scrub it from what is recorded, whatever its shape. Held
         # for this one request: ``forget`` drops it.
         self._secret = secret
+        # Every other credential this process holds -- the server's own Gemini key, the
+        # Hugging Face token -- so a provider error quoting one of those is sanitized on the
+        # same path, not only a visitor's own key.
+        self._extra_secrets: tuple[str, ...] = tuple(s for s in extra_secrets if s)
         self.name = getattr(inner, "name", "unknown")
         self.model_id = getattr(inner, "model_id", "unknown")
         self.failure: ApiFailure | None = None
@@ -694,6 +774,82 @@ class FailureRecorder:
 
         self._before_attempt = chained
 
+    @property
+    def _secrets(self) -> tuple[str, ...]:
+        return secret_variants((self._secret, *self._extra_secrets))
+
+    def sanitize(self, text: str) -> str:
+        """``text`` with every credential this request can see replaced."""
+        return scrub_all(text, self._secrets)
+
+    def vouch(self, text: str) -> str:
+        """``text`` if this boundary can vouch for it, else the withheld description.
+
+        A provider composes some of its messages around a diagnostic it has already
+        shortened, and the part that was cut away may have been the rest of a credential.
+        Replacing whole values cannot find what is left, and no minimum fragment length is
+        safe: a three-character beginning of a key is still a beginning of a key. So where
+        the text shows that something was cut before this application received it, the
+        application does not try to clean it -- it does not show it.
+        """
+        cleaned = self.sanitize(text)
+        if truncated_upstream(cleaned):
+            return WITHHELD_DIAGNOSTIC
+        return cleaned
+
+    def sanitize_failure(self, failure: ApiFailure) -> ApiFailure:
+        """``failure`` with every field that can carry upstream text sanitized.
+
+        ``message`` is allowlisted and ``detail`` is a deliberate local diagnostic, but
+        ``reason`` and ``quota_id`` are copied from the error envelope, so a credential
+        quoted in either is kept in this session's failure record. ``repr`` hides
+        ``detail``, which is why each field is replaced by name rather than by inspecting
+        the printed object.
+
+        The classification, the retryability, the reset time and every other decision this
+        failure already carries are untouched: only known credential values are removed.
+        """
+        return replace(
+            failure,
+            # ``vouch`` rather than ``sanitize``: ``ApiFailure.message`` is allowlisted and
+            # composed by the classifier, so this changes nothing in practice, but a
+            # message that ever did carry a shortened diagnostic would be withheld too.
+            message=self.vouch(failure.message),
+            detail=self.sanitize_detail(failure.detail),
+            reason=self.sanitize(failure.reason) if failure.reason else failure.reason,
+            quota_id=self.sanitize(failure.quota_id) if failure.quota_id else failure.quota_id,
+        )
+
+    def sanitize_detail(self, detail: str | None) -> str | None:
+        """The optional raw diagnostic, or ``None`` when it cannot be shown to be safe.
+
+        ``detail`` reaches this boundary already redacted and bounded upstream -- the
+        classifier builds it as ``redact(raw_message)`` -- so a credential that straddled
+        that cut has left a fragment no replacement of the whole value can remove. This
+        application cannot repair such a diagnostic, so where the text shows that something
+        was cut it drops the field rather than keep part of a credential.
+
+        The test is :func:`truncated_upstream`, the same rule the exception's own message
+        goes through in :meth:`vouch`. It replaces an earlier test that asked whether the
+        text ended with at least eight characters of a known value: a seven-character
+        beginning of a key is still a beginning of a key, and independent testing found
+        exactly those lengths, 1 to 7, kept in the ``detail`` of classified HTTP 400 and
+        HTTP 429 failures and -- for daily exhaustion -- in the quota pause that carries
+        the same classification. They reached no report, generation error or export; this
+        is diagnostic retention inside the session, not an observed incident. No boundary
+        here weighs how much of a credential survived any more.
+
+        ``detail`` is optional, never rendered, never exported and never written to a
+        report, and the classification it belongs to -- the kind, the retryability, the
+        reset time, the hosting-limit reason -- is preserved in full. An ordinary
+        diagnostic that was not cut is kept and still has every known value replaced.
+        """
+        if not detail:
+            return detail
+        if truncated_upstream(detail):
+            return None
+        return self.sanitize(detail)
+
     def generate_json(self, **kwargs: Any) -> LLMResponse:
         if self._before_attempt is not None:
             kwargs["before_attempt"] = self._before_attempt
@@ -708,14 +864,36 @@ class FailureRecorder:
             if reason is not None:  # app.limits.HostingLimit
                 self.hosting_limit = reason
             failure = e.failure
-            if failure is not None and failure.detail:
-                failure = replace(failure, detail=scrub(failure.detail, self._secret))
+            if failure is not None:
+                failure = self.sanitize_failure(failure)
             self.failure = failure
-            self.error_message = scrub(str(e), self._secret)
+            # ``vouch``, not ``sanitize``: a provider may wrap a diagnostic it has already
+            # shortened, and a credential cut at that point leaves a prefix that replacing
+            # the whole value cannot remove. Where that is so, the text is withheld rather
+            # than cleaned, here -- before the research pipeline copies it into the
+            # report's ``generation.error`` and, through it, into the report's summary --
+            # and the same text becomes this session's recorded failure message.
+            self.error_message = self.vouch(str(e))
+            # Sanitize the exception **itself** before it travels any further. The research
+            # pipeline catches ``LLMError`` and writes ``str(e)`` into the report's
+            # ``generation.error`` and, through it, into the report's own summary, which
+            # reaches both exports and the page. Scrubbing those fields afterwards is too
+            # late for the summary, so the credential is removed here, at this
+            # application-side provider boundary, before the pipeline ever sees the text.
+            #
+            # The exception object is re-raised rather than replaced, so its class
+            # (``limits.HostingLimit`` included), its ``reason``, its ``retryable`` flag,
+            # its classified ``failure`` and its traceback are all preserved exactly.
+            sanitized = self.error_message
+            if e.args and sanitized != str(e):
+                e.args = (sanitized, *e.args[1:])
+            if failure is not None:
+                e.failure = failure
             raise
 
     def forget(self) -> None:
         self._secret = None
+        self._extra_secrets = ()
 
 
 def blocked(until: datetime | None, now: datetime | None = None) -> bool:
