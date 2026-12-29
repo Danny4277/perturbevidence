@@ -80,9 +80,11 @@ none. Total external expenditure for Phase 7B: $0.
 - **A diagnostic that was already truncated upstream is dropped, not repaired.**
   `ApiFailure.detail` reaches the application already redacted and bounded, so a credential
   cut at that bound leaves a fragment no replacement of the whole value can match. Where
-  `access.split_credential` detects one, the optional diagnostic is dropped. It is never
-  rendered, never exported and never written to a report, and nothing else about the
-  failure is lost — but a local diagnostic is occasionally given up to keep that guarantee.
+  `access.truncated_upstream` sees such a cut, the optional diagnostic is dropped. (This
+  round used a fragment-length test instead; finding 14 replaced it, because that test
+  ignored the shortest surviving runs.) It is never rendered, never exported and never
+  written to a report, and nothing else about the failure is lost — but a local diagnostic
+  is occasionally given up to keep that guarantee.
 - **The model a request may name is the configured one, and only that one.** There is no
   per-request model choice and none is planned here: the cache identity has to describe the
   model that actually wrote the report, so a request naming any other model is refused.
@@ -96,8 +98,9 @@ none. Total external expenditure for Phase 7B: $0.
   may compose its message around text it has already bounded, and a credential cut at that
   bound leaves a beginning that replacing whole values cannot find and no minimum fragment
   length can safely ignore. Where `access.truncated_upstream` sees such a cut, the
-  application substitutes one fixed description rather than show the text. A genuine
-  diagnostic is occasionally lost that way. Everything the application acts on — the
+  application substitutes one fixed description rather than show the text, and drops the
+  optional diagnostic of a classified failure outright. A genuine diagnostic is
+  occasionally lost that way. Everything the application acts on — the
   classification, the retryability, the hosting-limit reason, the quota information, the
   reset time and the attempt accounting — travels as fields beside the message and is kept.
 - **Credential replacement covers two shapes of each value, not every shape.** Each

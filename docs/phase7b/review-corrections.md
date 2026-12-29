@@ -1,11 +1,11 @@
 # Phase 7B — corrections after independent review
 
 Phase 7B separated research orchestration and report management from the Streamlit
-interface (Phase 7A roadmap item E1). Three rounds of independent review, each with
-offline reproduction, raised thirteen findings in all. This page records each one: what was
+interface (Phase 7A roadmap item E1). Four rounds of independent review, each with
+offline reproduction, raised fifteen findings in all. This page records each one: what was
 reproduced, whether the behaviour predates the extraction, the correction, and the
-behavioural test that holds it. Findings 1-7 are the first round; the second and
-third rounds follow them.
+behavioural test that holds it. Findings 1-7 are the first round; the later
+rounds follow them.
 
 Everything below was reproduced **offline**, with deterministic fixtures, mocked provider
 failures and synthetic credential markers. **None of it is an observed production
@@ -427,11 +427,11 @@ extraction. The first round's `LLMError` correction is preserved in full and sti
   cut there either.
 - `FailureRecorder.sanitize_failure` sanitizes `message`, `detail`, `reason` and `quota_id`
   by name.
-- `access.split_credential` detects a diagnostic that was cut through a known credential —
-  truncation only removes a suffix, so the fragment is always at the end — and
-  `sanitize_detail` **drops** that optional raw diagnostic rather than keep part of a
-  credential. `ApiFailure.detail` is never rendered, never exported and never written to a
-  report, and everything else about the failure is preserved.
+- `sanitize_detail` **drops** the optional raw diagnostic of a classified failure rather
+  than keep part of a credential. (This round detected the cut by asking whether at least
+  eight characters of a known value survived at the end; finding 14 replaced that with the
+  truncation mark itself.) `ApiFailure.detail` is never rendered, never exported and never
+  written to a report, and everything else about the failure is preserved.
 - The generic defensive redaction, the classification, the retryability, the hosting-limit
   reason, the reset time and safe quota diagnostics are all unchanged.
 
@@ -558,7 +558,8 @@ positions × both credential scopes, checking every surface the review named plu
 stdout and stderr, and proving the provider path was reached and the shared cache stayed
 empty); `test_no_fragment_length_at_all_survives_a_shortened_diagnostic`, which walks the
 marker across the bound one character at a time so every prefix length from 1 to 31 lands
-on the wrong side in turn — the lengths below `access.MIN_FRAGMENT` included;
+on the wrong side in turn, the shortest included (and see finding 15: the detector those
+tests used was blind, and the coverage is real only after that correction);
 `test_a_diagnostic_the_provider_shortened_is_withheld_in_one_fixed_description`;
 `test_an_ordinary_response_text_failure_is_still_reported`;
 `test_a_classified_api_failure_keeps_its_own_allowlisted_message`;
@@ -621,6 +622,92 @@ movement, no overwrite and no uncaught exception.
 
 ---
 
+# Fourth review round
+
+Phase 7B passed independent architectural review. Findings 11, 12 and 13 were confirmed
+resolved in their original reproduction cases, including 62 independent
+upstream-truncation checks across both credential scopes. Two tightly bounded corrections
+remained, and both were reproduced here before being corrected.
+
+---
+
+## Finding 14 — the same rule was not applied to a classified failure's diagnostic
+
+**Reproduced.** `FailureRecorder.sanitize_detail` still used the earlier
+`split_credential` test, which ignores a surviving run shorter than eight characters. The
+classifier builds `ApiFailure.detail` as `redact(raw_message)`, bounded at 200 characters,
+so a credential across that bound leaves a shorter beginning there.
+
+With the real `GeminiProvider` over an offline fake client raising classified HTTP 400 and
+HTTP 429 errors, and the cut placed at each of the 31 positions in turn, prefix lengths
+**1 to 7** were retained in `ApiFailure.detail` — in the shared and the personal scope
+alike. For daily exhaustion the same diagnostic was also retained in the quota-pause
+record. Lengths of 8 and above were already removed, which is the whole point: seven
+characters of a key are still seven characters of a key.
+
+**Contained, and checked rather than assumed.** The fragments reached `detail` only: the
+report summary, `generation.error`, the stored failure message and both exports were
+clean at every length. This is diagnostic retention inside the session, **not an observed
+production incident**.
+
+**Corrected** by applying the rule the exception's own message already goes through:
+
+```python
+if not detail:
+    return detail
+if truncated_upstream(detail):
+    return None
+return self.sanitize(detail)
+```
+
+`split_credential` and `MIN_FRAGMENT` were removed with it. Nothing called them any more,
+and a helper that weighs *how much* of a credential survived is exactly what this round
+established is not a safe question to ask. No boundary here asks it now.
+
+An ordinary diagnostic that was not cut is still kept, with every known value replaced.
+The classification, the retryability, the quota classification and reset time, the
+personal/shared pause isolation, the hosting-limit reasons, the attempt accounting and all
+existing report and export behaviour are unchanged.
+
+**Held by** `test_a_shortened_classified_diagnostic_is_dropped_from_the_failure_and_the_pause`,
+which walks all 31 cut positions in each scope, asserts through the classifier that the
+fixture really was cut through the credential, and then reads the stored `failure.detail`
+**and** the quota pause's `failure.detail` by name — `repr` hides `detail` deliberately —
+while checking the kind, retryability, reset time, allowlisted message and scope isolation
+are intact. `test_an_ordinary_classified_diagnostic_that_was_not_cut_is_kept` holds the
+other side.
+
+---
+
+## Finding 15 — the fragment regression test could not see what it was looking for
+
+**Reproduced.** The tests wrapped the marker in `FRAME = "ZQXJV{}VJXQZ"` and searched for
+the whole wrapper. Truncating through the credential removes everything after the surviving
+characters — the closing `VJXQZ` included — so the search could never succeed, whatever was
+there. A positive control confirmed the upstream text genuinely ended with the opening
+frame, the intended prefix and the truncation mark at every length tested, and the detector
+reported **none** of them.
+
+**The production correction was never in doubt**; the regression test's sensitivity was.
+The loop also stepped padding by hand and so exercised only some of the partial lengths.
+
+**Corrected.** The marker is exactly 32 characters and its length is asserted, not assumed.
+`upstream_padding(prefix_len, limit)` computes the padding from the provider's limit, the
+opening frame's length and the prefix wanted, so each of the 31 positions is placed
+deliberately. `_fragments_in` looks for the **opening frame followed by a beginning of the
+marker** and no closing frame. Each case asserts, before the application sanitizes
+anything, that the text it receives ends with the opening frame, exactly `prefix_len`
+characters of the marker and the truncation mark, and that the detector reports that length.
+
+Each case then asserts the provider was reached and an attempt counted, that
+`generation.error` and the stored failure message **equal** `access.WITHHELD_DIAGNOSTIC`,
+that the report summary and both real exports contain the withheld description and none of
+the original diagnostic, and that no fragment of any length reaches any surface, the logs,
+stdout or stderr. Both credential scopes are covered: 31 lengths × 2 scopes = **62 cases**.
+The `AppTest` was corrected the same way, with its own positive control.
+
+---
+
 ## What the controller enforces, and what stays presentation-only
 
 **The controller enforces**: the recognized generation mode; a question that is text,
@@ -668,3 +755,10 @@ After the third round, two more:
   that guarantee — the alternative is showing text that may begin with a credential.
 - **The settings contract refuses a container it cannot read.** A request whose settings
   are not a mapping of text-named fields is refused with a message rather than repaired.
+
+After the fourth round, one more:
+
+- **No boundary weighs how much of a credential survived.** The fragment-length test is
+  gone. A diagnostic that carries the truncation mark is dropped or withheld whatever is
+  left of it, because a one-character beginning of a key is still a beginning of a key.
+  The cost is that an occasional safe-but-shortened diagnostic is given up.

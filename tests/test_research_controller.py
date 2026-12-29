@@ -35,6 +35,7 @@ from app import (  # noqa: E402
 )
 from app import views as views_exports  # noqa: E402
 from app.access import LIVE, PERSONAL, PersonalKey  # noqa: E402
+from src.models import api_errors  # noqa: E402
 from src.models.api_errors import classify, redact  # noqa: E402
 from src.models.embeddings import HashingEmbedder  # noqa: E402
 from src.models.llm import GeminiProvider, LLMError, MockLLMProvider  # noqa: E402
@@ -1992,13 +1993,28 @@ def test_a_cache_eligible_shared_request_that_fails_leaves_the_shared_cache_empt
 # --- finding 11: a diagnostic that was already truncated upstream
 
 
-#: Long enough to place across the provider's own 160-character bound and leave an
-#: unmistakable beginning behind, and of no recognised credential shape.
-UPSTREAM_MARKER = "SYNTHSECRETabcdefghijklmnopqrst"
-#: Surrounding text that appears nowhere in an ordinary report, so a one- or
-#: two-character fragment of the marker can be told apart from a coincidence. Every
-#: fragment assertion below looks for the fragment *in this frame*.
-FRAME = "ZQXJV{}VJXQZ"
+#: Exactly 32 characters, of no recognised credential shape, so a cut can be placed at
+#: every one of the 31 positions that leaves a partial value behind. Its length is used
+#: arithmetically below and is asserted rather than assumed.
+UPSTREAM_MARKER = "SYNTHSECRETabcdefghijklmnopqrstu"
+MARKER_LEN = 32
+assert len(UPSTREAM_MARKER) == MARKER_LEN
+
+#: Text that appears nowhere in an ordinary report, written immediately **before** the
+#: marker, so a one- or two-character fragment of it can be told apart from a coincidence:
+#: the letter ``S`` on its own occurs all over ordinary prose.
+#:
+#: Only an opening frame. An earlier version of these tests wrapped the marker in
+#: ``ZQXJV{}VJXQZ`` and looked for the whole wrapper, which cannot survive by
+#: construction: cutting through the credential removes everything after it, the closing
+#: half included. The detector found none of the fragments that were deliberately there,
+#: so the assertions passed without testing anything. The fix is in
+#: :func:`_fragments_in`, which now looks for the opening frame followed by a beginning of
+#: the marker, and in :func:`upstream_padding`, which positions the cut exactly.
+OPEN_FRAME = "ZQXJV"
+#: ``src.models.llm._short``: what the provider bounds an SDK exception to before it
+#: composes its own message around it.
+PROVIDER_DIAGNOSTIC_LIMIT = 160
 
 
 class _RaisingText:
@@ -2061,36 +2077,109 @@ def _with_gemini(harness: Harness, message: str, secrets: tuple[str, ...]) -> li
     return clients
 
 
-def _fragments_in(text: str, marker: str = UPSTREAM_MARKER) -> list[int]:
-    """The lengths of every beginning of ``marker`` that survives inside the frame.
+def upstream_padding(prefix_len: int, limit: int = PROVIDER_DIAGNOSTIC_LIMIT) -> int:
+    """Characters to write before the frame so that exactly ``prefix_len`` of the marker
+    is left on the near side of a cut at ``limit``.
 
-    The frame is what makes a one-character fragment meaningful: ``"S"`` alone occurs all
-    over an ordinary report, and asserting on it would fail for the wrong reason.
+    ``redact`` keeps the first ``limit`` characters, so the marker has to begin at
+    ``limit - prefix_len``, and the opening frame takes the places just before it.
     """
-    return [n for n in range(1, len(marker) + 1) if FRAME.format(marker[:n]) in text]
+    return limit - len(OPEN_FRAME) - prefix_len
 
 
-@pytest.mark.parametrize(
-    ("label", "padding"),
-    [("before the cutoff", 60), ("crossing the cutoff", 145), ("after the cutoff", 200)],
-)
+def upstream_text(prefix_len: int, limit: int = PROVIDER_DIAGNOSTIC_LIMIT) -> str:
+    """Untrusted text whose cut at ``limit`` falls ``prefix_len`` characters into the
+    marker."""
+    padding = upstream_padding(prefix_len, limit)
+    assert padding >= 0, f"a {prefix_len}-character prefix does not fit before {limit}"
+    return "p" * padding + OPEN_FRAME + UPSTREAM_MARKER + " and some trailing detail"
+
+
+def _fragments_in(text: str, marker: str = UPSTREAM_MARKER) -> list[int]:
+    """The lengths of every beginning of ``marker`` that survives behind the opening frame.
+
+    Only the opening frame is required. Truncating through the credential removes
+    everything after the surviving characters, so a closing frame can never be there to
+    find -- which is exactly how an earlier version of this helper came to report nothing
+    while fragments were plainly present.
+    """
+    return [n for n in range(1, len(marker) + 1) if OPEN_FRAME + marker[:n] in text]
+
+
+def _assert_withheld(harness, result, secret, label, extra=()):
+    """Every assertion the withheld-diagnostic correction has to satisfy, in one place."""
+    assert result.status == "llm_error", f"{label}: the report is not a provider failure"
+    stored = harness.store.load(result.key)
+    assert stored is not None, f"{label}: no failed report was stored in the session"
+
+    error = result.report.generation.error or ""
+    assert error == access.WITHHELD_DIAGNOSTIC, f"{label}: the provider's own text was kept"
+    assert stored.failure is not None, f"{label}: no failure was recorded"
+    assert stored.failure.message == access.WITHHELD_DIAGNOSTIC, (
+        f"{label}: the recorded failure message is not the withheld description"
+    )
+    # The optional raw diagnostic of a classified failure goes the same way.
+    if stored.failure.failure is not None:
+        assert stored.failure.failure.detail is None, (
+            f"{label}: a shortened classified diagnostic was kept"
+        )
+
+    surfaces = _surfaces(harness, result, secret)
+    # The summary and both real exports carry the withheld description, not a cleaned-up
+    # version of the provider's text: an empty or missing surface would prove nothing.
+    for name in ("summary", "markdown export", "json export"):
+        assert access.WITHHELD_DIAGNOSTIC in surfaces[name], (
+            f"{label}: the withheld description is missing from the {name}"
+        )
+    assert "ppppp" not in surfaces["json export"], f"{label}: the diagnostic reached the export"
+
+    for name, text in [*surfaces.items(), *extra]:
+        assert secret not in text, f"{label}: the whole marker reached the {name}"
+        found = _fragments_in(text)
+        assert found == [], f"{label}: fragments of lengths {found} reached the {name}"
+
+
+@pytest.mark.parametrize("prefix_len", range(1, MARKER_LEN), ids=lambda n: f"prefix-{n}")
 @pytest.mark.parametrize("mode", [LIVE, PERSONAL], ids=["shared", "personal"])
 def test_a_diagnostic_the_provider_shortened_reaches_no_surface(
-    offline, monkeypatch, caplog, capsys, label, padding, mode
+    offline, caplog, capsys, prefix_len, mode
 ):
-    """Finding 11, the defect itself, through the real provider.
+    """Finding 11, the defect itself, through the real provider, at every cut position.
 
     ``GeminiProvider`` composes ``"Gemini returned no text (...): <diagnostic>"`` around
     text its own ``_short`` has already bounded to 160 characters, and that ``LLMError``
     carries no classified failure, so nothing examined it for a cut. Reproduced before the
-    correction: a marker across that bound left **fifteen** characters in the report
-    summary, ``generation.error``, the stored failure message and both exports, in the
-    shared and the personal scope alike. The whole value was removed correctly, which is
-    why replacing whole values is not enough on its own.
+    correction: a marker across that bound left characters of itself in the report summary,
+    ``generation.error``, the stored failure message and both exports, in the shared and
+    the personal scope alike. The whole value was removed correctly, which is why replacing
+    whole values is not enough on its own.
+
+    The padding is computed from the provider's limit, the opening frame and the prefix
+    wanted, so every one of the 31 partial lengths is placed deliberately rather than
+    hoped for -- and the positive control below proves the fragment really is in the text
+    the application receives before it sanitizes anything.
     """
     secret = UPSTREAM_MARKER
     personal = mode == PERSONAL
-    inner = "x" * padding + FRAME.format(secret) + " and some trailing provider detail"
+    inner = upstream_text(prefix_len)
+    label = f"{mode} prefix {prefix_len}"
+
+    # Positive control. This is what the provider hands over: the opening frame, exactly
+    # ``prefix_len`` characters of the marker, then the mark that says the rest was cut.
+    wanted = OPEN_FRAME + secret[:prefix_len]
+    received = f"Gemini returned no text (None): {redact(ValueError(inner), 160)}"
+    assert received.endswith(wanted + access.TRUNCATION_MARK), (
+        f"{label}: the fixture does not actually cut through the credential"
+    )
+    assert secret not in received, f"{label}: the whole value was not cut at all"
+    # Every shorter beginning is a substring of the surviving one, so the detector should
+    # report 1..prefix_len. What matters is that it reports the *longest* one at all: the
+    # version of this helper that demanded a closing frame reported nothing here.
+    assert _fragments_in(received) == list(range(1, prefix_len + 1)), (
+        f"{label}: the detector does not see the fragment that is plainly there — "
+        f"it reports {_fragments_in(received)}"
+    )
+
     harness = build(
         hosted=True,
         personal_key=secret if personal else None,
@@ -2102,50 +2191,112 @@ def test_a_diagnostic_the_provider_shortened_reaches_no_surface(
     result = harness.run(SUGGESTION, mode=mode)
 
     # The real provider path was reached: a provider was built and it called its client.
-    assert clients, "no provider was built: nothing was sanitized"
-    assert clients[0].calls == 1, "the provider never called its client"
-    assert result.requests_sent >= 1, "no attempt was counted"
-    assert result.status == "llm_error", "the report is not a provider failure"
-    stored = harness.store.load(result.key)
-    assert stored is not None, "no failed report was stored in the session"
+    assert clients, f"{label}: no provider was built, so nothing was sanitized"
+    assert clients[0].calls == 1, f"{label}: the provider never called its client"
+    assert result.requests_sent >= 1, f"{label}: no attempt was counted"
 
-    surfaces = _surfaces(harness, result, secret)
-    surfaces["result message"] = result.message or ""
-    surfaces["logs"] = caplog.text
     captured = capsys.readouterr()
-    surfaces["stdout"] = captured.out
-    surfaces["stderr"] = captured.err
-    for name, text in surfaces.items():
-        assert secret not in text, f"{mode} {label}: the whole marker reached the {name}"
-        assert _fragments_in(text) == [], (
-            f"{mode} {label}: fragments of lengths {_fragments_in(text)} reached the {name}"
-        )
-    assert len(harness.hosting.cache) == 0, "a failed report entered the shared cache"
+    _assert_withheld(
+        harness,
+        result,
+        secret,
+        label,
+        extra=[
+            ("result message", result.message or ""),
+            ("logs", caplog.text),
+            ("stdout", captured.out),
+            ("stderr", captured.err),
+        ],
+    )
+    assert len(harness.hosting.cache) == 0, f"{label}: a failed report entered the shared cache"
 
 
-def test_no_fragment_length_at_all_survives_a_shortened_diagnostic(offline):
-    """Finding 11 over every cut position, so no fragment length is relied on.
+@pytest.mark.parametrize("mode", [LIVE, PERSONAL], ids=["shared", "personal"])
+def test_a_shortened_classified_diagnostic_is_dropped_from_the_failure_and_the_pause(offline, mode):
+    """Finding 14. ``ApiFailure.detail`` is built by the classifier as
+    ``redact(raw_message)``, bounded at 200 characters, so a credential across that bound
+    leaves a beginning behind there too.
 
-    The marker is walked across the provider's bound one character at a time, which puts
-    every beginning from 1 to 31 characters on the wrong side of the cut in turn —
-    including the lengths below ``access.MIN_FRAGMENT``, which the earlier
-    ``split_credential`` defence deliberately ignores.
+    Reproduced before the correction, with the real provider over an offline client raising
+    a classified HTTP 429: prefix lengths **1 to 7** stayed in the stored
+    ``failure.detail``, and in the personal scope the same diagnostic stayed in the quota
+    pause the classification sets. Lengths of 8 and over were already removed, which is the
+    point -- the earlier test asked whether at least eight characters survived, and seven
+    characters of a key are still seven characters of a key.
+
+    Both fields are read by name: ``repr`` hides ``detail`` deliberately.
     """
     secret = UPSTREAM_MARKER
-    seen: set[int] = set()
-    for padding in range(130, 130 + len(secret) + 2):
-        harness = build(hosted=True, secrets=(secret,))
+    personal = mode == PERSONAL
+    found: list[int] = []
+    for prefix_len in range(1, MARKER_LEN):
+        body = json.loads(json.dumps(load("synthetic", "429-daily-quota-failure.json")))
+        body["error"]["message"] = upstream_text(prefix_len, api_errors.MAX_MESSAGE)
+        classified = classify(APIError(429, body))
+        wanted = OPEN_FRAME + secret[:prefix_len]
+        assert classified.detail.endswith(wanted + access.TRUNCATION_MARK), (
+            f"prefix {prefix_len}: the classifier did not cut through the credential"
+        )
+        assert classified.kind == "daily_quota", "the fixture stopped being a quota failure"
+
+        error = LLMError(classified.message, retryable=classified.retryable, failure=classified)
+        harness = build(
+            doubles=Doubles(responses=[error]),
+            hosted=True,
+            personal_key=secret if personal else None,
+            secrets=() if personal else (secret,),
+        )
         offline["search"] = harness.doubles.search
-        _with_gemini(harness, "x" * padding + FRAME.format(secret) + " tail", (secret,))
 
-        result = harness.run(SUGGESTION)
+        result = harness.run(SUGGESTION, mode=mode)
 
+        assert result.requests_sent >= 1, "the provider was not reached"
         assert result.status == "llm_error"
-        for name, text in _surfaces(harness, result, secret).items():
-            found = _fragments_in(text)
-            assert found == [], f"padding {padding}: fragments {found} reached the {name}"
-            seen.update(found)
-    assert seen == set(), "a fragment survived somewhere"
+        recorded = harness.store.load(result.key).failure.failure
+        if recorded.detail and wanted in recorded.detail:
+            found.append(prefix_len)
+        pause = harness.state.get("pauses", {}).get(access.PERSONAL_SCOPE)
+        if pause is not None and pause.failure.detail and wanted in pause.failure.detail:
+            found.append(prefix_len)
+
+        # The classification itself is untouched: this drops a diagnostic, nothing else.
+        assert recorded.detail is None, f"prefix {prefix_len}: the cut diagnostic was kept"
+        assert recorded.kind == "daily_quota"
+        assert recorded.retryable == classified.retryable
+        assert recorded.resets_at == classified.resets_at
+        assert recorded.shows_reset_time, "the reset information was lost"
+        assert recorded.message == classified.message, "an allowlisted message was replaced"
+        if personal:
+            assert pause is not None, "the personal quota pause was not set"
+            assert pause.failure.detail is None, "the pause kept the cut diagnostic"
+            assert harness.hosting.shared_pause.current() is None, (
+                "a personal failure paused the shared scope"
+            )
+        else:
+            assert pause is None, "a shared failure paused the personal scope"
+            assert harness.hosting.shared_pause.current() is not None, (
+                "the shared quota pause was not set"
+            )
+    assert found == [], f"{mode}: fragments of lengths {found} survived"
+
+
+def test_an_ordinary_classified_diagnostic_that_was_not_cut_is_kept(offline):
+    """Finding 14 must not throw away a safe diagnostic. One short enough not to be cut is
+    kept, with every known value still replaced."""
+    body = json.loads(json.dumps(load("synthetic", "429-daily-quota-failure.json")))
+    body["error"]["message"] = "the project's quota for the day is exhausted"
+    classified = classify(APIError(429, body))
+    assert not classified.detail.endswith(access.TRUNCATION_MARK), "the fixture was cut"
+    error = LLMError(classified.message, retryable=classified.retryable, failure=classified)
+    harness = build(doubles=Doubles(responses=[error]), hosted=True, secrets=(UPSTREAM_MARKER,))
+    offline["search"] = harness.doubles.search
+
+    result = harness.run(SUGGESTION)
+
+    recorded = harness.store.load(result.key).failure.failure
+    assert recorded.detail == classified.detail, "a safe diagnostic was dropped"
+    assert "quota for the day is exhausted" in recorded.detail
+    assert recorded.kind == "daily_quota" and recorded.shows_reset_time
 
 
 def test_an_ordinary_response_text_failure_is_still_reported(offline):
@@ -2169,14 +2320,14 @@ def test_a_diagnostic_the_provider_shortened_is_withheld_in_one_fixed_descriptio
     secret = UPSTREAM_MARKER
     harness = build(hosted=True, secrets=(secret,))
     offline["search"] = harness.doubles.search
-    _with_gemini(harness, "x" * 145 + FRAME.format(secret) + " tail", (secret,))
+    _with_gemini(harness, upstream_text(15), (secret,))
 
     result = harness.run(SUGGESTION)
 
     stored = harness.store.load(result.key)
     assert stored.failure.message == access.WITHHELD_DIAGNOSTIC
-    assert access.WITHHELD_DIAGNOSTIC in (result.report.generation.error or "")
-    assert "xxxx" not in (result.report.generation.error or ""), "the diagnostic was kept"
+    assert (result.report.generation.error or "") == access.WITHHELD_DIAGNOSTIC
+    assert "ppppp" not in (result.report.generation.error or ""), "the diagnostic was kept"
 
 
 def test_a_classified_api_failure_keeps_its_own_allowlisted_message(offline):

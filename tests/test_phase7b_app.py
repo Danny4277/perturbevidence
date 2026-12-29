@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app import access, controller, report_store, resources  # noqa: E402
-from src.models.api_errors import classify  # noqa: E402
+from src.models.api_errors import classify, redact  # noqa: E402
 from src.models.llm import GeminiProvider, LLMError  # noqa: E402
 from tests.test_api_errors import APIError, load  # noqa: E402
 from tests.test_phase7b_characterization import (  # noqa: E402,F401  (fixtures)
@@ -38,10 +38,11 @@ from tests.test_phase7b_characterization import (  # noqa: E402,F401  (fixtures)
     shown,
 )
 from tests.test_research_controller import (  # noqa: E402
-    FRAME,
+    OPEN_FRAME,
     UPSTREAM_MARKER,
     FakeGenaiClient,
     llm_failure,
+    upstream_text,
 )
 
 #: Shaped like a Gemini key, but fabricated and used only against offline doubles.
@@ -567,7 +568,16 @@ def test_a_diagnostic_the_provider_shortened_shows_a_safe_message_to_the_researc
     monkeypatch.setenv("GEMINI_API_KEY", secret)
     resources.hosting.clear()
     assert secret in resources.secret_values(), "the marker is not the configured value"
-    inner = "x" * 145 + FRAME.format(secret) + " and some trailing provider detail"
+    # The padding is computed from the provider's own limit, so exactly fifteen characters
+    # of the marker are left on the near side of its cut -- deliberately placed, not hoped
+    # for. The positive control below proves they really are in the text it hands over.
+    prefix_len = 15
+    inner = upstream_text(prefix_len)
+    wanted = OPEN_FRAME + secret[:prefix_len]
+    received = f"Gemini returned no text (None): {redact(ValueError(inner), 160)}"
+    assert received.endswith(wanted + access.TRUNCATION_MARK), (
+        "the fixture does not actually cut through the credential"
+    )
     clients: list = []
 
     def provider(name, model):
@@ -588,11 +598,19 @@ def test_a_diagnostic_the_provider_shortened_shows_a_safe_message_to_the_researc
     # The researcher sees the application's own description, not a cleaned-up fragment.
     error = report.generation.error or ""
     assert error == access.WITHHELD_DIAGNOSTIC, "the provider's own text was kept"
+    assert at.session_state["failures"][key].message == access.WITHHELD_DIAGNOSTIC, (
+        "the recorded failure message is not the withheld description"
+    )
     assert access.WITHHELD_DIAGNOSTIC in page_text(at), "the page says nothing useful"
-    assert "xxxx" not in page_text(at), "the shortened diagnostic reached the page"
+    assert "ppppp" not in page_text(at), "the shortened diagnostic reached the page"
+    payload = exports(at, "live")
+    assert access.WITHHELD_DIAGNOSTIC in payload, "the exports lost the withheld description"
+    assert report.summary and access.WITHHELD_DIAGNOSTIC in report.summary
 
     surfaces = [*_surfaces(at, "live", caplog, capsys), error]
     for surface in surfaces:
         assert secret not in surface, "the whole marker reached a visible surface"
-        found = [n for n in range(1, len(secret) + 1) if FRAME.format(secret[:n]) in surface]
+        # Only the opening frame: a cut through the credential removes everything after
+        # the surviving characters, so a closing frame can never be there to find.
+        found = [n for n in range(1, len(secret) + 1) if OPEN_FRAME + secret[:n] in surface]
         assert found == [], f"fragments of lengths {found} reached a visible surface"

@@ -174,5 +174,12 @@ raised out of the controller, and is now refused. An ordinary provider diagnosti
 recognized classification and a hosting limit are each unchanged, and so is every valid
 request.
 
-The test counts above describe the first round. The branch now collects **1,261** tests,
+A fourth round applied the same upstream-truncation rule to the optional diagnostic of a
+classified failure, which had been kept when fewer than eight characters of a credential
+survived the classifier's own 200-character bound, and corrected a regression test whose
+detector required a closing frame that truncation had already removed. An ordinary
+untruncated diagnostic is still kept; the classification, the quota information, the
+pause isolation and the report and export behaviour are unchanged.
+
+The test counts above describe the first round. The branch now collects **1,319** tests,
 all passing locally; none of the earlier tests was deleted and no assertion was weakened.

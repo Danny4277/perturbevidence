@@ -658,10 +658,6 @@ def scrub_all(text: str, secrets: Iterable[str | None]) -> str:
     return text
 
 
-#: The shortest leading run of a credential that a boundary treats as a real fragment.
-#: Shorter than this a tail is indistinguishable from ordinary text.
-MIN_FRAGMENT = 8
-
 #: The character ``api_errors.redact`` appends when it cuts text at its length bound. Its
 #: presence in text the application did not bound itself means something was removed
 #: upstream -- and whatever was removed could have been the rest of a credential.
@@ -703,28 +699,6 @@ def secret_variants(secrets: Iterable[str | None]) -> tuple[str, ...]:
 def truncated_upstream(text: str) -> bool:
     """Whether ``text`` carries a diagnostic that was cut before it reached this process."""
     return TRUNCATION_MARK in text
-
-
-def split_credential(
-    text: str, secrets: Iterable[str | None], min_fragment: int = MIN_FRAGMENT
-) -> bool:
-    """Whether ``text`` looks like it was cut through one of ``secrets``.
-
-    ``api_errors.redact`` truncates at a character count, so a credential that straddles
-    the cut leaves its first characters behind and a later replacement of the whole value
-    can no longer find them. Truncation only ever removes a suffix, so the surviving
-    fragment is always at the very end of the text: this asks whether the text ends with a
-    proper prefix of a credential this process holds. It inspects only known values -- it
-    is not a pattern, and it never looks at the rest of the text.
-    """
-    stripped = text.rstrip("\u2026").rstrip()
-    for secret in secrets:
-        if not secret or len(secret) < min_fragment:
-            continue
-        for n in range(len(secret) - 1, min_fragment - 1, -1):
-            if stripped.endswith(secret[:n]):
-                return True
-    return False
 
 
 def safe_message(text: Any, secrets: Iterable[str | None], limit: int = 300) -> str:
@@ -849,19 +823,32 @@ class FailureRecorder:
     def sanitize_detail(self, detail: str | None) -> str | None:
         """The optional raw diagnostic, or ``None`` when it cannot be shown to be safe.
 
-        ``detail`` reaches this boundary already redacted and truncated upstream, so a
-        credential that straddled that cut has left a fragment no replacement of the whole
-        value can remove. This application cannot repair such a diagnostic, so where one
-        is detected it drops the field rather than keep a partial credential: ``detail``
-        is optional, never rendered and never written to a report, and the
-        classification it belongs to is preserved in full.
+        ``detail`` reaches this boundary already redacted and bounded upstream -- the
+        classifier builds it as ``redact(raw_message)`` -- so a credential that straddled
+        that cut has left a fragment no replacement of the whole value can remove. This
+        application cannot repair such a diagnostic, so where the text shows that something
+        was cut it drops the field rather than keep part of a credential.
+
+        The test is :func:`truncated_upstream`, the same rule the exception's own message
+        goes through in :meth:`vouch`. It replaces an earlier test that asked whether the
+        text ended with at least eight characters of a known value: a seven-character
+        beginning of a key is still a beginning of a key, and independent testing found
+        exactly those lengths, 1 to 7, kept in the ``detail`` of classified HTTP 400 and
+        HTTP 429 failures and -- for daily exhaustion -- in the quota pause that carries
+        the same classification. They reached no report, generation error or export; this
+        is diagnostic retention inside the session, not an observed incident. No boundary
+        here weighs how much of a credential survived any more.
+
+        ``detail`` is optional, never rendered, never exported and never written to a
+        report, and the classification it belongs to -- the kind, the retryability, the
+        reset time, the hosting-limit reason -- is preserved in full. An ordinary
+        diagnostic that was not cut is kept and still has every known value replaced.
         """
         if not detail:
             return detail
-        cleaned = self.sanitize(detail)
-        if split_credential(cleaned, self._secrets):
+        if truncated_upstream(detail):
             return None
-        return cleaned
+        return self.sanitize(detail)
 
     def generate_json(self, **kwargs: Any) -> LLMResponse:
         if self._before_attempt is not None:
