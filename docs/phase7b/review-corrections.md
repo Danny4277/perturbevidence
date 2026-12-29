@@ -1,11 +1,11 @@
 # Phase 7B — corrections after independent review
 
 Phase 7B separated research orchestration and report management from the Streamlit
-interface (Phase 7A roadmap item E1). Two rounds of independent review, each with
-offline reproduction, raised ten findings in all. This page records each one: what was
+interface (Phase 7A roadmap item E1). Three rounds of independent review, each with
+offline reproduction, raised thirteen findings in all. This page records each one: what was
 reproduced, whether the behaviour predates the extraction, the correction, and the
-behavioural test that holds it. Findings 1-7 are the first round; the second round is at
-the end of the page.
+behavioural test that holds it. Findings 1-7 are the first round; the second and
+third rounds follow them.
 
 Everything below was reproduced **offline**, with deterministic fixtures, mocked provider
 failures and synthetic credential markers. **None of it is an observed production
@@ -492,6 +492,135 @@ model nobody asked for is what let finding 8 go unnoticed.
 
 ---
 
+# Third review round
+
+The independent review confirmed that the model-consistency, request-identity,
+report-replacement, store-contract, parity and local-index corrections are working, and
+reproduced one remaining credential-handling defect together with two defensive gaps. All
+three were reproduced again here before anything was corrected.
+
+**This is an offline defensive finding.** It is not an observed production credential
+exposure and not a defect in the Gemini SDK: the provider's own bounding of an SDK
+exception is sensible on its own terms, and what was missing is a check on this
+application's side of the boundary. Every credential in every reproduction and test is a
+synthetic marker, no live request was made, and total external expenditure for this round
+is **$0**.
+
+---
+
+## Finding 11 — a diagnostic the provider had already shortened
+
+**Reproduced, with the real provider.** `GeminiProvider.generate_json` reads `resp.text`,
+and when that raises it composes
+
+```
+LLMError(f"Gemini returned no text ({finish}): {_short(e)}")
+```
+
+where `_short` has already bounded the SDK exception to 160 characters. That `LLMError`
+carries **no classified failure**, so nothing examined it for a cut: `FailureRecorder`
+replaced whole credential values in `str(e)`, and a credential cut at 160 characters no
+longer contains its whole value to replace.
+
+The reproduction used the real `GeminiProvider` with an injected offline fake client whose
+response object has a `text` property that raises — no SDK, no transport, no network, no
+credential. A 31-character synthetic marker placed across the bound left **fifteen
+characters** in `report.summary`, `generation.error`, the stored failure message, the JSON
+export and the Markdown export, in the shared and the personal scope alike. The complete
+marker was removed correctly throughout, which is the point: replacing whole values is not
+enough on its own, and neither is a minimum fragment length — a three-character beginning
+of a key is still a beginning of a key.
+
+**Inherited.** The provider composition and the recorder's whole-value replacement both
+predate this round; what is new is the check in front of them.
+
+**Corrected** at the application-side provider boundary. `access.truncated_upstream` asks
+whether text carries the mark `api_errors.redact` leaves when it cuts — if it does,
+something was removed before this application received it, and whatever was removed could
+have been the rest of a credential. Where that is so, `FailureRecorder.vouch` does not try
+to clean the text: it withholds it and substitutes one fixed description,
+`access.WITHHELD_DIAGNOSTIC`. That happens before the research pipeline can copy the text
+into `generation.error` and, through it, into the report's summary, and the same text
+becomes this session's recorded failure message — so both surfaces the review named are
+covered by one change.
+
+Nothing the application acts on travels in that string. The classification, the
+retryability, the hosting-limit reason, the quota information, the reset time and the
+attempt accounting are all fields beside the message, and none is touched. A recognized
+failure's own `ApiFailure.message` is composed by the classifier from an allowlist and is
+never truncated, so it is unchanged in practice. The provider lifecycle and closure, the
+existing credential protections and all legitimate scientific content and identifiers are
+unaffected, and `src/models/llm.py`, `src/models/api_errors.py` and the research pipeline
+were read but not changed.
+
+**Held by** `test_a_diagnostic_the_provider_shortened_reaches_no_surface` (three cut
+positions × both credential scopes, checking every surface the review named plus the logs,
+stdout and stderr, and proving the provider path was reached and the shared cache stayed
+empty); `test_no_fragment_length_at_all_survives_a_shortened_diagnostic`, which walks the
+marker across the bound one character at a time so every prefix length from 1 to 31 lands
+on the wrong side in turn — the lengths below `access.MIN_FRAGMENT` included;
+`test_a_diagnostic_the_provider_shortened_is_withheld_in_one_fixed_description`;
+`test_an_ordinary_response_text_failure_is_still_reported`;
+`test_a_classified_api_failure_keeps_its_own_allowlisted_message`;
+`test_a_hosting_limit_keeps_its_reason_through_the_boundary`; and an `AppTest` covering the
+message the researcher actually sees.
+
+Short fragments are distinguished from coincidence by a frame — `ZQXJV…VJXQZ` — that
+appears nowhere in an ordinary report. Without it the reproduction showed a spurious
+"length 1 survivor" in every export, which is simply the letter `S` occurring in ordinary
+prose.
+
+---
+
+## Finding 12 — `safe_message` normalized before it replaced
+
+**Reproduced.** The helper's documentation said the known values are replaced before
+whitespace is collapsed; the implementation collapsed first. A credential holding a tab or
+a run of spaces therefore reached the diagnostic in its normalized form:
+`SECRET\tWITH\tTABS\tvalue000` was gone, and `SECRET WITH TABS value000` was there in full.
+
+**Corrected.** The raw text is scrubbed before a single character of it is changed, again
+once whitespace is collapsed, and again after the length bound.
+`access.secret_variants` supplies each configured value in both shapes — as stored and as
+it appears once whitespace is collapsed — and `FailureRecorder` uses it too. This widens
+*what* is looked for, never *how*: the replacement is still of exact known values, never a
+pattern. The generic defensive redaction and the protection against upstream fragments are
+both preserved.
+
+**Held by** `test_a_credential_holding_whitespace_is_replaced_in_both_its_shapes` (a tab,
+runs of spaces, a newline and a mixture) and
+`test_a_credential_holding_whitespace_reaches_no_report_surface`, which runs a whole
+generation rather than the helper alone.
+
+---
+
+## Finding 13 — the settings container itself
+
+**Reproduced.** The ordinary invalid-settings cases of finding 9 are refused correctly, but
+three programming-error cases still raised out of the controller: `settings=None` gave
+`TypeError: 'NoneType' object is not iterable`, and a settings field named by something
+other than text gave `TypeError: sequence item 0: expected str instance, int found` from
+the join that builds the refusal message. A plain string gave `ValueError` as well. Both
+`run()` and `serve_cached()` raised.
+
+**Corrected.** `check_request` judges the container before anything iterates, converts,
+sorts, joins, hashes or serializes it: it must be a `Mapping`, and every field name must be
+text. `ResearchRequest.__post_init__` leaves a non-mapping exactly as it arrived rather
+than converting it, so gate 0 can report what is wrong instead of raising on the way in,
+and `build_request` no longer converts before the contract has judged. Valid requests are
+unchanged and their settings are still a read-only view. No settings field was added and no
+new request schema was introduced.
+
+**Held by** `test_a_settings_container_this_application_cannot_read_is_refused` (none at
+all, a list of pairs, a string, an integer, a field named by an integer, and string and
+integer names mixed), `test_the_public_cache_path_refuses_an_unreadable_settings_container`,
+`test_an_unreadable_settings_container_never_displaces_an_existing_report`, and
+`test_a_valid_request_is_unaffected_and_its_settings_stay_read_only`. Each asserts no
+provider, no embedder, no retrieval, no budget or allowance charge, no report, no pointer
+movement, no overwrite and no uncaught exception.
+
+---
+
 ## What the controller enforces, and what stays presentation-only
 
 **The controller enforces**: the recognized generation mode; a question that is text,
@@ -530,3 +659,12 @@ After the second round, three more:
 - Complete behavioural parity is not claimed for findings 8, 9 and 10, each of which changes
   behaviour deliberately: a contradictory model, an unknown or wrongly typed setting and a
   question that is not text were all accepted before and are refused now.
+
+After the third round, two more:
+
+- **A diagnostic the application cannot vouch for is withheld, not cleaned.** Where a
+  provider's text was shortened before this application received it, the researcher is
+  shown a fixed description instead. A genuine diagnostic is occasionally given up to keep
+  that guarantee — the alternative is showing text that may begin with a credential.
+- **The settings contract refuses a container it cannot read.** A request whose settings
+  are not a mapping of text-named fields is refused with a message rather than repaired.

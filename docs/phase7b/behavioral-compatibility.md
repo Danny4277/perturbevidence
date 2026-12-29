@@ -165,5 +165,14 @@ identity; and a credential straddling the message length bound left a fragment b
 no later replacement could remove. All three are refused or removed now. The request
 identity of every **valid** request is unchanged, and `CACHE_VERSION` stays at 4.
 
-The test counts above describe the first round. The branch now collects **1,232** tests,
+A third round corrected one more credential-handling defect and two defensive gaps: a
+provider diagnostic shortened before this application received it could leave a credential
+fragment behind, and is now withheld in favour of one fixed description; a credential
+holding whitespace reached the diagnostic in normalized form, and both shapes are now
+replaced; and `settings=None` or a settings field named by something other than text
+raised out of the controller, and is now refused. An ordinary provider diagnostic, a
+recognized classification and a hosting limit are each unchanged, and so is every valid
+request.
+
+The test counts above describe the first round. The branch now collects **1,261** tests,
 all passing locally; none of the earlier tests was deleted and no assertion was weakened.

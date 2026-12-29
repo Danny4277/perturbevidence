@@ -89,3 +89,23 @@ none. Total external expenditure for Phase 7B: $0.
 - **Request settings are exactly five fields.** `k`, `fetch`, `save`, `model` and
   `key_source`. A new generation setting means extending `controller.REQUEST_SETTINGS` and
   its validation deliberately, not adding a key to a dictionary.
+
+## Added after the third review round
+
+- **An untrusted diagnostic that was shortened upstream is withheld in full.** A provider
+  may compose its message around text it has already bounded, and a credential cut at that
+  bound leaves a beginning that replacing whole values cannot find and no minimum fragment
+  length can safely ignore. Where `access.truncated_upstream` sees such a cut, the
+  application substitutes one fixed description rather than show the text. A genuine
+  diagnostic is occasionally lost that way. Everything the application acts on — the
+  classification, the retryability, the hosting-limit reason, the quota information, the
+  reset time and the attempt accounting — travels as fields beside the message and is kept.
+- **Credential replacement covers two shapes of each value, not every shape.** Each
+  configured value is replaced as stored and as it appears once whitespace is collapsed.
+  A credential that reaches a diagnostic transformed some other way — re-encoded, escaped,
+  split across fields — would not be matched. It remains a replacement of known values and
+  not a pattern, deliberately: a pattern could mangle a prompt digest, an evidence
+  identifier or a gene symbol.
+- **The settings container is judged, not repaired.** Settings that are not a mapping of
+  text-named fields are refused with a message. The interface cannot produce one; the
+  controller is public, so it refuses rather than raising.
