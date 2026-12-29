@@ -282,6 +282,45 @@ def test_the_personal_provider_is_built_per_request_and_never_cached(google):
     assert a is not b
 
 
+def test_a_personal_provider_retains_no_classified_failure(google):
+    """Phase 7B.1, over the real client and the mock transport.
+
+    A visitor's provider is built per request and closed at the end of it, but nothing in
+    the application reads ``last_failure`` and a visitor's failure has no business
+    outliving the request, so the factory disables retention here too.
+    """
+    from app import resources
+
+    google.answer(KEY_A, 400, body("real", "400-api-key-invalid.json"))
+    provider = resources.personal_provider("gemini-3.8-flash", KEY_A)
+    assert provider.last_failure is None
+    assert provider.key_source == "explicit", "the personal key path changed"
+    try:
+        with pytest.raises(LLMError) as info:
+            provider.generate_json(system="s", prompt="p", schema={"type": "object"})
+    finally:
+        provider.close()
+    assert info.value.failure is not None, "the classification was lost"
+    assert provider.last_failure is None, "a visitor's failure was retained"
+
+
+def test_the_shared_provider_retains_no_classified_failure(google):
+    """The process-cached provider, which every session shares, keeps nothing either."""
+    from app import resources
+
+    google.answer(SHARED_KEY, 429, body("synthetic", "429-daily-quota-failure.json"))
+    resources.provider.clear()
+    try:
+        shared = resources.provider("gemini", "gemini-3.8-flash")
+        assert shared is resources.provider("gemini", "gemini-3.8-flash"), "no longer cached"
+        assert shared.last_failure is None
+        with pytest.raises(LLMError):
+            shared.generate_json(system="s", prompt="p", schema={"type": "object"})
+        assert shared.last_failure is None, "the shared provider retained a failure"
+    finally:
+        resources.provider.clear()
+
+
 # ----------------------------------------------------------------------------- two visitors
 
 

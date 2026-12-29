@@ -163,6 +163,7 @@ class GeminiProvider:
         api_key: str | None = None,
         request_timeout_s: float = REQUEST_TIMEOUT_S,
         clock: Callable[[], float] = time.monotonic,
+        retain_last_failure: bool = True,
     ):
         """``api_key`` passes a key explicitly, for a personal key held by the caller.
 
@@ -170,6 +171,11 @@ class GeminiProvider:
         provider, written to the environment or read from it: with an explicit key, the
         environment's ``GEMINI_API_KEY``/``GOOGLE_API_KEY`` play no part. Without one the
         key comes from the environment, as before.
+
+        ``retain_last_failure`` keeps :attr:`last_failure`, and defaults to keeping it so
+        that a standalone caller -- the CLI's ``--show-error-detail``, a script, a notebook
+        -- reads the same attribute it always has. A caller that shares one provider
+        between requests, or between sessions, passes ``False``: see :attr:`last_failure`.
         """
         self.model_id = model_id
         self.max_retries = max_retries
@@ -178,7 +184,18 @@ class GeminiProvider:
         self.request_timeout_s = request_timeout_s
         self._clock = clock
         self._sleep = sleep
-        #: The last classified failure, for the UI. Reset on every failed call.
+        self._retain_last_failure = retain_last_failure
+        #: The last classified failure, for a standalone caller's own diagnostics.
+        #:
+        #: Written on every failed call and **not** cleared by a later successful one, so
+        #: it outlives the request that produced it. The classification it holds is the
+        #: provider's own: it has been through :func:`~src.models.api_errors.redact`, but
+        #: not through the application's :class:`~app.access.FailureRecorder`, which
+        #: sanitizes a *copy*. A provider that is shared between requests or sessions --
+        #: the application's process-cached one -- therefore keeps the original where a
+        #: later caller could read it, which is why the application builds its providers
+        #: with ``retain_last_failure=False`` and this stays ``None`` for their whole
+        #: lifetime. A standalone provider, built per run and dropped, keeps it.
         self.last_failure: ApiFailure | None = None
         #: Where the key came from: ``"explicit"`` or ``"environment"``. Never the value.
         self.key_source = "explicit" if api_key is not None else "environment"
@@ -290,7 +307,11 @@ class GeminiProvider:
                 )
             except Exception as e:  # SDK and transport errors vary; the envelope decides
                 failure = classify(e)
-                self.last_failure = failure
+                # The classification drives the retry decision, the delay and the
+                # ``LLMError`` below whether or not it is kept: only the attribute is
+                # conditional, and it is never assigned even briefly when it is off.
+                if self._retain_last_failure:
+                    self.last_failure = failure
                 retry = (
                     failure.retryable
                     and failure.kind not in NEVER_RETRY
