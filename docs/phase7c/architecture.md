@@ -46,7 +46,7 @@ vocabulary has **four** kinds, not three (`app/controller.py:44-52`):
 | `FAILED` | **no** | "Generation could not run or could not finish, and there is no report at all" |
 
 `REFUSED` and `FAILED` both carry no report and both return before the save; `REFUSED` is
-used at eleven call sites (`app/controller.py:549-761`). So the accurate statement is that
+used at ten `kind=REFUSED` call sites (`app/controller.py:549-761`). So the accurate statement is that
 the two kinds carrying a report are `GENERATED` — error statuses included — and `CACHED`.
 
 The consequence for 7C is sharper than the first draft allowed. **A `complete` status alone
@@ -327,11 +327,59 @@ reading, exporting, deleting and migrating alike:
 | the destination unreadable, or not creatable owner-only | denied, naming the path problem; **no fallback to a weaker location** |
 | anything the policy cannot positively establish | denied |
 
-**Precedence.** The policy reads each value through `hosting_mode.setting`, so the
-**environment wins over a Streamlit secret** and an unreadable secrets store is "not set"
-(`app/hosting_mode.py:59-75`). This matters because a hosted deployment configured by
-secrets must not be overridden by a stray environment variable *in the permissive
-direction*: hosted mode denies regardless of how the archive flag arrives.
+**[corrected] Configuration resolution, and why the existing reader cannot do it.**
+The first draft said the policy reads each value through `hosting_mode.setting`, so "the
+environment wins over a Streamlit secret" and "precedence never resolves in the permissive
+direction". Exercising the real helpers with two dictionaries shows the second half is
+wrong, and the first half hides the problem:
+
+| Setting | Environment | Secrets | `setting()` | `is_hosted()` |
+|---|---|---|---|---|
+| `BIOCOPILOT_HOSTED` | `0` | `1` | `'0'` | **false** |
+| `BIOCOPILOT_HOSTED` | `maybe` | `1` | `'maybe'` | **false** |
+| `BIOCOPILOT_ARCHIVE` | `''` | `1` | `'1'` | — |
+| `BIOCOPILOT_ARCHIVE` | `1` | `0` | `'1'` | — |
+
+Three things follow. A **positive hosted indication in secrets is silently lost** when the
+environment holds `0` or a malformed value — which is the permissive direction, exactly what
+the first draft claimed could not happen. An **explicitly empty** environment value is
+indistinguishable from an absent one, because the first non-empty value wins
+(`app/hosting_mode.py:64-66`). And an **unreadable** secrets store and a **missing** one both
+return `None` (`:69-72`), verified identical, so a configured file that cannot be read looks
+like no file at all.
+
+A fourth problem is structural rather than observable here: Streamlit also exposes
+root-level secrets as environment variables
+(<https://docs.streamlit.io/develop/concepts/connections/secrets-management>), so the two
+"sources" are not independent, and a conflict between them may not be observable from inside
+the process at all.
+
+These are helper results on synthetic dictionaries. The archive has no deployed behaviour,
+and **no existing hosting behaviour changes**: `is_hosted` and `setting` stay exactly as they
+are, for exactly the deployments that rely on them.
+
+The archive therefore needs **its own resolution**, not a reuse of `setting`:
+
+1. **Read each source separately** and keep its state distinct — *absent*, *explicitly
+   empty*, *malformed*, *unreadable*, *positive*, *negative* — rather than collapsing them to
+   one value. Capture them **once**, at the start of the operation, so a mid-operation change
+   cannot be read inconsistently.
+2. **Any positive hosted indication, from any source, wins** and denies. Hosted is never
+   decided by first-non-empty.
+3. **Require unambiguous positive opt-ins.** Enablement and the single-user declaration must
+   each be positively asserted; absent, empty, malformed and negative all deny.
+4. **Deny unresolved conflicts before any archive filesystem access** — before the path is
+   opened, listed, created or even stat-ed.
+5. **Distinguish a missing optional secrets file from a configured file that cannot be
+   read.** The first is "not configured"; the second is a configuration error and denies.
+6. **Prefer an explicit independent configuration source.** Because root-level secrets may
+   reappear as environment variables, the dependable form is a configuration input the
+   archive reads directly and that is not mirrored into the environment. Where that cannot be
+   guaranteed, **narrow the supported setup** to one source and document that only that form
+   is supported, rather than claiming a precedence the runtime does not provide.
+7. **Check observable launch configuration where it can be read** — the server address, when
+   the runtime exposes it — and **document the rest as operator attestation** (§3.2's table),
+   rather than implying the app verified it.
 
 **Every entry point.** The gate is evaluated at each operation, not once at startup, and a
 policy change between a preview and its confirmation invalidates the pending save (§3.3).
@@ -472,23 +520,72 @@ snapshot; each snapshot records its own writer (below). The first draft conflate
 | `payload` | text | the validated, allowlisted JSON projection |
 | `record_digest` | text | over the canonical representation (below) |
 
-#### `snapshot_item` — one row per published-evidence item, child of `snapshot`
+#### `snapshot_item` — one row per surviving report item, child of `snapshot`
 
 New, in answer to §1.8 above. Without it the item-to-source link dies with the quotation.
+
+**[corrected] The key needs the kind.** The first draft keyed on `(snapshot_id, position)`
+and mentioned a kind discriminator in prose without defining a column for it. A report has
+**three independently ordered lists** (`src/pipelines/schemas.py:66-72`), and the committed
+example has four published findings, three interpretations and two hypotheses. Preserving
+each list's own positions gives **nine rows and only four distinct keys** under the first
+draft's key — verified: positions collide 3, 3, 2 and 1 times. Adding the kind gives nine
+distinct keys. And `E4` appears in **published finding 2, interpretation 1 and hypothesis 2**,
+so the bare number 2 identifies three different items.
 
 | Column | Type | Notes |
 |---|---|---|
 | `snapshot_id` | text, FK | cascade on delete |
-| `position` | integer | the item's **stable original position** |
-| `relationship` | text | `supports` / `contradicts` / `contextual` / `inconclusive` |
-| `related_predictions` | text | the signed gene list, in order |
-| `evidence_refs` | text | the referenced `evidence_id`s, **in their original order**, retained **whether or not the quotation is** |
-| `statement` | text | `saved_report` only, rights permitting; otherwise absent |
+| **`kind`** | text, **required** | `published_evidence` / `interpretation` / `hypothesis` |
+| `position` | integer | the item's position **within its own kind**, one-based, in the cleaned report's order (§3.5's "validation coordinates" note) |
+| `relationship` | text | **published evidence only**; `supports` / `contradicts` / `contextual` / `inconclusive`. Absent for the other kinds, which carry no relationship (`src/pipelines/schemas.py:50-65`) |
+| `related_predictions` | text | the signed gene list, in order; all three kinds carry one |
+| `evidence_refs` | text | the referenced `evidence_id`s, **in their original order**, retained **whether or not the quotation is**. For published evidence these come from its excerpts; for the other two kinds from `evidence_ids` |
+| `statement` | text | `saved_report` only, rights permitting; otherwise absent. For a hypothesis this covers its rationale and proposed experiment too |
 | `omission_reason` | text | why the statement or a quotation is absent |
 
-Primary key `(snapshot_id, position)`. `Interpretation` and `Hypothesis` are stored the same
-way, with their own `related_predictions` and `evidence_ids` preserved, under their own
-`kind` discriminator.
+Primary key **`(snapshot_id, kind, position)`**.
+
+**One position convention within each kind**: one-based, in the order the cleaned report
+presents that list. Positions are not shared across kinds and are never compared across them.
+
+**Reverse links carry the kind too.** `snapshot_evidence.cited_by_items` names
+`(kind, position)` pairs, not bare numbers. They are **derived from `evidence_refs`** on
+write; if an implementation stores them instead of deriving them, validation checks the two
+for **exact agreement** in both directions and refuses on any disagreement rather than
+preferring one. The kind is part of the canonical representation (§3.5), part of validation,
+and appears in both exports.
+
+**[corrected] A dropped item is a count and a caveat, never a reconstructed row.** The first
+draft's worked example showed a dropped item *with* its relationship, signed predictions and
+cited source. The application has already discarded all three: `validate_report` keeps only
+items that survived (`src/pipelines/validation.py:201-215`), and the returned report contains
+the cleaned lists alone (`src/pipelines/research_pipeline.py:508-532`).
+
+Reproduced here with the real validator. A rejected item placed **between** two retained ones,
+run twice with different relationships and different cited sources, produced **identical
+cleaned reports and identical validation summaries** once issue `detail` was excluded — both
+keeping `E1` and `E2`, both reporting one drop at `published_evidence[1]`. An archive reading
+a finished report cannot reconstruct the discarded links, and must not pretend to.
+
+So `snapshot_item` holds **only surviving items**. A dropped item is preserved through four
+things and nothing else: the `items_dropped` **count**, the issue **code**, its **original
+validation location**, its **action**, and the fixed **explanation**. It is never
+reconstructed from rejected text — the rejected text is not stored at all
+(`privacy-and-retention.md` §2.6).
+
+**Validation coordinates are not displayed positions.** Issue locations are written as
+`published_evidence[n]` with `n` a **zero-based index into the list before filtering**
+(`src/pipelines/validation.py:152`, `:201-215`). A stored item's `position` is **one-based
+within its kind in the cleaned report**. In the reproduction the two read confusingly alike:
+the issue says `published_evidence[1]` while the survivors display at positions 1 and 2. The
+envelope therefore labels the warning's coordinate as a validation coordinate, and the reader
+never presents it as a position in the list it shows.
+
+**A withheld quotation is a different thing from a dropped item.** An item that survived
+validation keeps its approved structural links — kind, position, relationship, related
+predictions and ordered evidence references — even when rights withhold its statement or its
+quotation. Only an item the pipeline dropped is absent, and it is absent entirely.
 
 #### `snapshot_evidence` — one row per publication record, child of `snapshot`
 
@@ -518,19 +615,39 @@ original position, with its identifiers and an explicit omission note.
 | Column | Type | Notes |
 |---|---|---|
 | `snapshot_id` | text, FK | cascade |
-| `source` | text | `model` (the report's own `limitations`) or `automatic` (code-authored, `src/pipelines/research_pipeline.py:241-316`) |
-| `code` | text | from `ValidationIssue.kind`, or a reviewed code for an automatic caveat |
-| `location` | text | from `ValidationIssue.location` |
+| `source` | text | `model` (the report's own `limitations`), `automatic_fixed` (code-authored), `manifest_text` (an artifact's own words) or `validation` (from a `ValidationIssue`) |
+| `code` | text | from `ValidationIssue.kind`, or a reviewed code for a recognized caveat |
+| `validation_location` | text | from `ValidationIssue.location` — a **zero-based pre-filter index**, labelled as such and never shown as a displayed position |
 | `action` | text | from `ValidationIssue.action` |
 | `explanation` | text | a **fixed, reviewed** description per code |
 
 `ValidationIssue.detail` is **not** stored (§1.9). The code, location and action are
-structured and safe; the detail is unverified model text of unbounded length. Separating
-`model` from `automatic` matters because the two have different authority: a model-authored
-limitation is generated text subject to the narrative question, while an automatic caveat is
-code-authored and safe to keep in the reduced profile as a **reviewed code with a fixed
-description**. That is how `citation_provenance_only` keeps the caveats B-9 requires while
-excluding free text.
+structured and safe; the detail is unverified model text of unbounded length.
+
+**[corrected] Four sources, because "automatic" was not one thing.** The first draft split
+caveats into `model` and `automatic` and treated everything automatic as code-authored and
+therefore safe for the reduced profile. It is not. `automatic_limitations` takes a
+`prediction_limitations` argument (`src/pipelines/research_pipeline.py:241-258`), and for an
+imported artifact those are the manifest's `scientific_limitations` — free text written by
+whoever produced the artifact, documented as "Rendered, never summarized"
+(`src/pipelines/prediction_artifacts.py:256-259`). So part of the "automatic" list is
+arbitrary operator-supplied text.
+
+| `source` | Authority | In `citation_provenance_only`? |
+|---|---|---|
+| `automatic_fixed` | written by this project's code | **yes**, as a reviewed code plus a fixed description |
+| `validation` | a structured `ValidationIssue`, detail excluded | **yes**, as code, coordinate, action and fixed explanation |
+| `manifest_text` | an artifact manifest's own words | **no raw text.** A recognized caveat maps to a reviewed code; otherwise a **fixed disclosure of the omission** is recorded, naming that the artifact stated a limitation and where to read it |
+| `model` | generated text, subject to §4's narrative question | no |
+
+Where an unrecognized manifest caveat is **essential** to reading the record honestly — it is
+the only thing qualifying the result — the reduced profile **declines the save** and says so,
+rather than storing a record whose central caveat has been reduced to a pointer. Raw manifest
+text never enters the reduced profile, and `acceptance-tests.md` D-15 plants a synthetic
+marker there to prove it.
+
+That is how `citation_provenance_only` keeps the caveats B-9 requires while excluding free
+text.
 
 #### The canonical representation
 
@@ -728,10 +845,25 @@ and does not depend on it either way.
 ## 4. One synthetic field-level example
 
 Fabricated. Not a real report, not a clearance decision, and the rights values are
-illustrative only. Checked against the live types: `origin` is `artifact`
-(`src/pipelines/prediction_selection.py:71`), `evidence_sufficiency` is `limited`
-(`src/pipelines/schemas.py:16`), `report_schema_version` is the **string** `"1"`, and the
-validation counts are internally consistent — one dropped item is counted as one.
+illustrative only. **[corrected]** The first draft's example was inconsistent with the live
+types in four ways, all fixed here and each checked against the source at this baseline:
+
+- it showed a **dropped item with its relationship, predictions and cited source**, which the
+  application has already discarded (above);
+- it declared `prediction_origin: artifact` while using the **reference** prompt variant and
+  its hash. An imported artifact gets `ARTIFACT_PROMPT_VARIANT`
+  (`src/pipelines/prediction_selection.py:56`, used at `:298`) through the controller
+  (`app/controller.py:366-369`), so the variant is **`research-report-v2-context`** and the
+  template digest is **`bd787b67…`** (`src/pipelines/prompt_context.py:164-174`), not
+  `7eb77e88…`;
+- it reused the **reference prediction's real digest** for an imported artifact; the digest
+  below is explicitly illustrative;
+- its validation counts did not add up: it reported a dropped item while `items_dropped` was
+  0, and counted only one of the three lists.
+
+Counts here are consistent across all three lists: 4 published findings (one dropped, so 3
+stored) + 3 interpretations + 2 hypotheses = **9 checked, 1 dropped**; 6 excerpts checked, 5
+verified. `literature_coverage` is `incomplete`, matching the coverage warning below.
 
 ```
 archive_meta
@@ -751,47 +883,54 @@ snapshot
   prediction_id          imported-myc-k562-run3
   prediction_origin      artifact
   prediction_synthetic   0
-  prediction_digest      086be9eadd972f8e2e77c961a92e2903
+  prediction_digest      ILLUSTRATIVE-0000000000000000     (not a real artifact digest)
   content_profile        saved_report
   record_digest          3f1c…  (over the canonical representation, digest field excluded)
   payload                { settings_effective: {k: 12, fetch: true, save: false,
                              model: "gemini-3.8-flash", key_source: "local_environment"},
-                           prompt: {version: "research-report-v2",
-                                    template_sha256: "7eb77e88…",
+                           prompt: {version: "research-report-v2-context",
+                                    template_sha256: "bd787b67…",
                                     rendered_sha256: "c9dfb213…",
                                     rendered_digest_note: "the first prompt sent; a
                                       schema-repair retry, if any, is not re-digested"},
                            model: {requested: "gemini-3.8-flash",
                                    returned: "gemini-3.8-flash-002"},
                            ranking_strategy: "released_v0_1_4",
-                           literature_coverage: "complete",
+                           literature_coverage: "incomplete",
                            evidence_sufficiency: "limited",
                            summary: "…",
                            validation_counts: {items_checked: 9, items_dropped: 1,
                                                excerpts_checked: 6, excerpts_verified: 5},
                            unavailable: {"provenance.run_dir": "excluded by policy"} }
 
-snapshot_item  (3 of 4 published-evidence rows shown; all 4 present, positions preserved)
-  position 1 | relationship supports    | related_predictions ["-DCTPP1"]
-             | evidence_refs ["E7"]  | statement "…" | omission_reason —
-  position 3 | relationship contextual  | related_predictions ["+ALAS2","+GYPB","+HBZ"]
-             | evidence_refs ["E3"]  | statement —
-             | omission_reason "statement withheld: cited source rights unknown"
-  position 4 | relationship contextual  | related_predictions ["+ALAS2"]
-             | evidence_refs ["E12"] | statement —
-             | omission_reason "item dropped at generation: no excerpt verified"
+snapshot_item   keyed (snapshot_id, kind, position) — 8 surviving rows; 4 shown.
+                The dropped 4th published finding has NO row: see the warning below.
+  kind published_evidence | position 1 | relationship supports
+       | related_predictions ["-DCTPP1"] | evidence_refs ["E7"]
+       | statement "…" | omission_reason —
+  kind published_evidence | position 3 | relationship contextual
+       | related_predictions ["+ALAS2","+GYPB","+HBZ"] | evidence_refs ["E3"]
+       | statement — | omission_reason "statement withheld: cited source rights unreviewed"
+  kind interpretation     | position 1 | relationship —   (not carried by this kind)
+       | related_predictions ["-WDR43"] | evidence_refs ["E4","E5","E10"]
+       | statement "…" | omission_reason —
+  kind hypothesis         | position 2 | relationship —   (not carried by this kind)
+       | related_predictions ["-RRP1B"] | evidence_refs ["E4","E10"]
+       | statement — | omission_reason "statement, rationale and experiment withheld:
+                                        cited source rights unreviewed"
 
 snapshot_evidence  (2 of 12 shown; all 12 rows present, in original order)
   ordinal 1 | evidence_id E1 | source_key MED:42691027
             | citation {title, authors, journal, year} | identifiers {pmid, doi, url}
-            | best_score 0.8412 | cited_by_items []
+            | best_score 0.8412 | cited_by_items []          (uncited, visibly so)
             | rights_status unreviewed
             | rights_basis "no licence recorded upstream; open-access flag not retained"
             | field_actions {title: retain/display/export/share,
                              abstract: omit, excerpt: omit}
             | omissions "abstract and excerpt withheld: rights unreviewed"
   ordinal 4 | evidence_id E4 | source_key MED:41550318
-            | citation {…} | identifiers {…} | best_score 0.7730 | cited_by_items [2]
+            | citation {…} | identifiers {…} | best_score 0.7730
+            | cited_by_items [(published_evidence,2), (interpretation,1), (hypothesis,2)]
             | rights_status permitted
             | rights_basis "article licence recorded at retrieval: CC BY 4.0"
             | rights_source "retrieval record" | rights_identifier "CC-BY-4.0"
@@ -802,25 +941,32 @@ snapshot_evidence  (2 of 12 shown; all 12 rows present, in original order)
             | omissions "abstract withheld by default"
 
 snapshot_warning
-  source automatic | code literature_coverage_incomplete | location retrieval
+  source automatic_fixed | code literature_coverage_incomplete | location retrieval
     | action flagged
     | explanation "Some planned Europe PMC queries failed, were cut short or were not run,
        so relevant papers may be missing."
-  source automatic | code no_verified_excerpt | location published_evidence[4]
+  source validation | code no_verified_excerpt
+    | validation_location "published_evidence[3]"   (zero-based, before filtering —
+                                                     NOT a displayed position)
     | action dropped_item
     | explanation "A statement was removed because none of its quotations could be verified
-       in the retrieved material. The original wording is not retained. This does not show
-       that no source exists elsewhere."
+       in the retrieved material. The original wording, its relationship and its cited
+       source are not retained. This does not show that no source exists elsewhere."
+  source manifest_text | code artifact_limitation_not_recognized
+    | action flagged
+    | explanation "This imported artifact records a scientific limitation in its own words.
+       The text is withheld from this reduced record; open the artifact's manifest to read
+       it."        (saved_report would carry the text; see §3.5 on manifest-supplied text)
 ```
 
-What the example demonstrates: item 3 keeps its position, its `contextual` relationship, its
-related predictions and its reference to `E3` **while its statement is withheld**, so a
-reader can still see which source supported which claim; item 4 is a dropped item, counted as
-one in `items_dropped`; `E1` is present but uncited; `E4` is cited by item 2 and may be
-exported but not shared; and the dropped-item explanation no longer claims the statement has
-no source anywhere.
-
----
+What the example demonstrates: `E4` is cited by three items **across three kinds**, which only
+`(kind, position)` pairs can express; item 3 keeps its position, relationship, predictions and
+`E3` reference while its statement is withheld; the hypothesis at position 2 withholds its
+statement, rationale and experiment together; `E1` is present but uncited; the dropped 4th
+finding has **no row at all** and survives only as a count, a code, a validation coordinate, an
+action and a fixed explanation; the warning's coordinate is labelled as a validation
+coordinate rather than a position; and the manifest-supplied caveat is disclosed without its
+text.
 
 ## 5. Open questions for the project owner
 

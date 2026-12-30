@@ -61,6 +61,16 @@ positive enablement, fails **closed** on a malformed value, denies in hosted, sh
 and undetermined modes alike, and applies the same gate to opening, listing, reading,
 exporting, deleting and migrating.
 
+**[corrected] And the existing reader cannot carry that gate.** The first draft said the
+environment wins over a Streamlit secret and that precedence "never resolves in the permissive
+direction". Exercising the real helpers shows otherwise: with `BIOCOPILOT_HOSTED` set to `0`
+or `maybe` in the environment and `1` in secrets, `is_hosted` returns **false** — a positive
+hosted indication is silently lost. An explicitly empty environment value falls through to the
+secrets value, and an unreadable secrets store is indistinguishable from a missing one. The
+archive therefore resolves its own configuration, keeping each source's state distinct and
+denying unresolved conflicts before any filesystem access; `architecture.md` §3.2 sets out the
+seven rules, and no existing hosting behaviour changes.
+
 ---
 
 ## 2. The field-by-field matrix
@@ -208,15 +218,20 @@ abstracts**.
 | `summary` | yes | `saved_report` only | same | same | same | **unresolved, §4** |
 | Interpretations, hypotheses (statement, rationale, experiment) | yes | `saved_report` only | same | same | same | **unresolved, §4** |
 | `limitations[]` — **model-authored** | yes | `saved_report` only | same | same | same | unresolved |
-| `automatic_limitations[]` — **code-authored** (`src/pipelines/research_pipeline.py:241-316`) | yes | **both profiles**, as reviewed codes with fixed descriptions | yes | yes | yes | yes |
+| `automatic_limitations[]`, the **code-authored** part | yes | **both profiles**, as reviewed codes with fixed descriptions | yes | yes | yes | yes |
+| `automatic_limitations[]`, the **manifest-supplied** part — an artifact's own `scientific_limitations` (`src/pipelines/prediction_artifacts.py:256-259`) | yes | `saved_report` only as text; the reduced profile keeps a **fixed disclosure of the omission**, or declines the save when the caveat is essential | same | same | same | unresolved |
 | `evidence_sufficiency` (`sufficient`/`limited`/`insufficient`) | yes | both profiles | yes | yes | yes | yes |
 
-**[corrected]** The first draft put all limitations in `saved_report` only, which left the
-reduced record with no caveats at all while `acceptance-tests.md` B-9 required them.
-Separating the two sources resolves it: `automatic_limitations` is written by code, not by
-the model, so it can be carried into the reduced profile as a **reviewed code plus a fixed
-description** without retaining any free text. Model-authored limitations stay with the rest
-of the narrative.
+**[corrected], twice.** The first draft put all limitations in `saved_report` only, leaving
+the reduced record with no caveats while `acceptance-tests.md` B-9 required them. The second
+draft fixed that by treating everything "automatic" as code-authored — which is also wrong.
+`automatic_limitations` takes a `prediction_limitations` argument
+(`src/pipelines/research_pipeline.py:241-258`), and for an imported artifact those are the
+manifest's `scientific_limitations`: **free text written by whoever produced the artifact**,
+documented as "Rendered, never summarized". So the list has two authorities in it, and only
+the code-authored part is safe for the reduced profile. Raw manifest text never enters it;
+`architecture.md` §3.5 sets out the four warning sources and when a save is declined instead.
+Model-authored limitations stay with the rest of the narrative.
 
 One risk the matrix cannot settle: generated narrative may itself **reproduce source text**.
 The excerpts are quoted deliberately and verified against the retrieved material
@@ -251,6 +266,14 @@ The counts are described in the reader as **checks made at generation time**: a 
 source text was withheld **cannot be rechecked offline**, and the reader says so rather than
 implying the verification is live.
 
+**A dropped item leaves a count and a caveat, not a record.** Verified with the real
+validator: a rejected item between two retained ones, run twice with different relationships
+and different cited sources, yields identical cleaned reports and identical summaries once
+`detail` is excluded. Its relationship and cited source are **unrecoverable**, so nothing
+retains them. And the issue's `location` is a **zero-based index into the list before
+filtering** (`src/pipelines/validation.py:152`), not a position in the list the reader shows;
+it is stored as `validation_location` and labelled as such.
+
 ### 2.7 Never stored, anywhere
 
 Session dumps. Provider objects. Any credential, from any source, including values read from
@@ -267,7 +290,8 @@ echo the offending value.
 
 Validation is an allowlist applied to **every nested field, including dictionary keys**,
 because `generation.settings` and `provenance.file_sha256` are open mappings. It also covers
-the places free text can hide: the user-chosen `display_name`, warning `location` strings,
+the places free text can hide (this section, §2.7, is the reference for that scanning): the
+user-chosen `display_name`, warning coordinate strings,
 `omission_reason` text, link and identifier fields, and any `rights_basis` note.
 
 **The limit of detection, stated honestly.** Scanning finds values it has patterns for —
@@ -475,7 +499,9 @@ it displays, not merely from what it writes.
 | 7 | Titles and identifiers retained and exported as citation metadata | project choice, on the existing examples' basis |
 | 8 | Structure — positions, relationships, prediction links, evidence references — retained in **both** profiles | project choice; it is this project's own derived record |
 | 9 | Decisions are per field **and per action**; a notice on a downloaded file is not a control | project choice |
-| 10 | `automatic_limitations` kept in the reduced profile as reviewed codes; model-authored limitations are not | project choice |
+| 10 | Only the **code-authored** part of `automatic_limitations` is kept in the reduced profile, as reviewed codes; manifest-supplied text and model-authored limitations are not | project choice |
+| 10a | Items are keyed by kind **and** position; a dropped item leaves a count, a code, a validation coordinate, an action and a fixed explanation, never a reconstructed row | project choice, forced by what validation discards |
+| 10b | The archive resolves its own configuration; `hosting_mode.setting` cannot express a conflict | project choice, forced by the reproduced helper behaviour |
 | 11 | `ValidationIssue.detail` never stored — it is unbounded, not 160-capped | project choice, on the evidence in §2.6 |
 | 12 | No credential, path, raw error or session dump; allowlist validated over nested keys; detection limits stated | requirement |
 | 13 | No network request on save or reopen | requirement, from the roadmap contract |
