@@ -99,7 +99,7 @@ researcher's own scoped exports), **Share**.
 
 The identifiers are random, not derived. A derived id would leak the question or the
 settings into a field that is printed, copied and shared freely. `display_name` is
-user-authored free text and is therefore scanned like any other free text (§2.6).
+user-authored free text and is therefore scanned like any other free text (§2.7).
 
 ### 2.2 Question, settings and provenance
 
@@ -146,15 +146,15 @@ while the meaning changes (`architecture.md` §1.8).
 
 | Field | Session | Retain | Display | JSON | MD | Share |
 |---|---|---|---|---|---|---|
-| Item **position** (stable) | implicit | yes, **both profiles** | yes | yes | yes | yes |
-| Item `relationship` | yes | yes, **both profiles** | yes | yes | yes | yes |
+| Item `kind` and one-based `position` within that kind | implicit | yes, **both profiles** | yes | yes | yes | yes |
+| Published finding `relationship` | yes | yes, **both profiles** | yes | yes | yes | yes |
 | Item `related_predictions` | yes | yes, **both profiles** | yes | yes | yes | yes |
 | Item `evidence_refs`, in original order | via excerpts | yes, **both profiles**, **whether or not the quotation is retained** | yes | yes | yes | yes |
 | Item `statement` | yes | `saved_report` only, rights permitting | same | same | same | **unresolved, §4** |
 | `omission_reason` per item | — | yes, both profiles | yes | yes | yes | yes |
 | Interpretation / hypothesis `related_predictions`, `evidence_ids` | yes | yes, **both profiles** | yes | yes | yes | yes |
 | Interpretation / hypothesis text, rationale, proposed experiment | yes | `saved_report` only | same | same | same | **unresolved, §4** |
-| `cited_by_items` on each evidence row | implicit | yes, both profiles | yes | yes | yes | yes |
+| `cited_by_items` as `(kind, position)` pairs | implicit | yes, both profiles | yes | yes | yes | yes |
 
 The structure is the part the reduced profile keeps. A `citation_provenance_only` record
 still shows that item 3 was `contextual`, concerned `+ALAS2`, `+GYPB`, `+HBZ`, and rested on
@@ -246,7 +246,7 @@ a review for reproduced third-party text, separate from the ownership question
 |---|---|---|---|---|---|---|
 | `items_checked`, `items_dropped`, `excerpts_checked`, `excerpts_verified` | yes | yes | yes | yes | yes | yes |
 | `relationship_counts` | yes | yes | yes | yes | yes | yes |
-| Issue `source` (`model`/`automatic`), `code`, `location`, `action` | partly | yes | yes | yes | yes | yes |
+| Validation issue with `source` set to `validation`, `code`, `validation_location` and `action` | partly | yes | yes | yes | yes | yes |
 | Fixed, reviewed per-code explanation | — | yes | yes | yes | yes | yes |
 | **Issue `detail`** | yes | **no** | — | no | no | no |
 
@@ -270,9 +270,9 @@ implying the verification is live.
 validator: a rejected item between two retained ones, run twice with different relationships
 and different cited sources, yields identical cleaned reports and identical summaries once
 `detail` is excluded. Its relationship and cited source are **unrecoverable**, so nothing
-retains them. And the issue's `location` is a **zero-based index into the list before
-filtering** (`src/pipelines/validation.py:152`), not a position in the list the reader shows;
-it is stored as `validation_location` and labelled as such.
+retains them. Preserve the original `location` in `validation_location`. For indexed paths,
+the index is zero-based and precedes filtering (`src/pipelines/validation.py:152`). Label
+that coordinate separately from the one-based position in the cleaned list.
 
 ### 2.7 Never stored, anywhere
 

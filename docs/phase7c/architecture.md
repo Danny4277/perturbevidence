@@ -160,11 +160,11 @@ Two further facts bear on the design:
 - `RetrievalResult.papers` keeps whole `Paper` objects keyed by evidence id
   (`src/pipelines/evidence.py:375-377`), so `is_open_access` does exist in process during a
   run — but it is not carried into `ResearchReport`. **A save path that starts from a
-  finished report cannot recover it.** Either a separate, scoped review later adds licence
-  capture, or every saved record states rights as unknown.
+  finished report cannot recover it.** With no licence lookup, record `unreviewed`. Reserve
+  `unknown` for a lookup that returned no rights information.
 
 Open access is **not** a licence. A free-to-read flag establishes no redistribution
-permission, and `privacy-and-retention.md` §2.3 forbids inferring one from it.
+permission, and `privacy-and-retention.md` §2.4 forbids inferring one from it.
 
 ### 1.8 The report's structure is relational, and aggregates do not preserve it
 
@@ -422,7 +422,7 @@ force when it was computed. All three must still match at commit time.
 
 | Situation | Outcome |
 |---|---|
-| the same confirmation submitted twice (duplicate click) | one row; the duplicate resolves on the `UNIQUE` constraint on `generation_id` **inside** the transaction, not by a prior `SELECT` |
+| the same confirmation submitted twice | One row. The session rejects a spent confirmation. Concurrent attempts that reach the database resolve on the `UNIQUE` constraint on `generation_id` inside the transaction (B-3, B-4, B-11). |
 | the display name changed since the preview | the preview is recomputed and re-shown; the name is not silently substituted |
 | the projected contents changed since the preview | refused and explained; **never** silently redirected to the new contents |
 | the retention policy changed since the preview | refused; the preview is recomputed under the new policy, which may omit more |
@@ -443,8 +443,7 @@ Bound to the in-memory generation record when the report is produced:
   table and the selected artifact variant may all have changed since;
 - the prediction's id, `origin` (`"reference"` or `"artifact"`,
   `src/pipelines/prediction_selection.py:71`), synthetic status and `cache_digest()`;
-- whatever rights evidence is available where it still exists (§1.7), or an explicit
-  `unknown`.
+- available rights evidence, using `unreviewed` when no lookup took place (§1.7).
 
 The five request fields and the existing report schema are preserved unchanged; this is
 in-memory metadata beside the result, not a schema extension.
@@ -531,7 +530,7 @@ example has four published findings, three interpretations and two hypotheses. P
 each list's own positions gives **nine rows and only four distinct keys** under the first
 draft's key — verified: positions collide 3, 3, 2 and 1 times. Adding the kind gives nine
 distinct keys. And `E4` appears in **published finding 2, interpretation 1 and hypothesis 2**,
-so the bare number 2 identifies three different items.
+so the two links at position 2 need their kinds to distinguish them.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -568,10 +567,10 @@ cleaned reports and identical validation summaries** once issue `detail` was exc
 keeping `E1` and `E2`, both reporting one drop at `published_evidence[1]`. An archive reading
 a finished report cannot reconstruct the discarded links, and must not pretend to.
 
-So `snapshot_item` holds **only surviving items**. A dropped item is preserved through four
-things and nothing else: the `items_dropped` **count**, the issue **code**, its **original
-validation location**, its **action**, and the fixed **explanation**. It is never
-reconstructed from rejected text — the rejected text is not stored at all
+So `snapshot_item` holds **only surviving items**. The archive preserves the `items_dropped`
+**count**, the issue **code**, its **original validation location**, its **action** and the
+fixed **explanation**. It never reconstructs a dropped item from rejected text
+and excludes that text from storage
 (`privacy-and-retention.md` §2.6).
 
 **Validation coordinates are not displayed positions.** Issue locations are written as
@@ -617,7 +616,7 @@ original position, with its identifiers and an explicit omission note.
 | `snapshot_id` | text, FK | cascade |
 | `source` | text | `model` (the report's own `limitations`), `automatic_fixed` (code-authored), `manifest_text` (an artifact's own words) or `validation` (from a `ValidationIssue`) |
 | `code` | text | from `ValidationIssue.kind`, or a reviewed code for a recognized caveat |
-| `validation_location` | text | from `ValidationIssue.location` — a **zero-based pre-filter index**, labelled as such and never shown as a displayed position |
+| `validation_location` | text | Original `ValidationIssue.location` for validation warnings only. Preserve a field name such as `summary` or a path whose index is zero-based and precedes filtering. |
 | `action` | text | from `ValidationIssue.action` |
 | `explanation` | text | a **fixed, reviewed** description per code |
 
@@ -719,11 +718,10 @@ Ineligible: `REFUSED` and `FAILED` outcomes (no report at all), `llm_error` and
 examples, and synthetic fixtures outside tests. The built-in example stays ineligible for
 actual saving even though it is used as a structural reference throughout these documents.
 
-Incomplete coverage and weak-evidence warnings are **preserved, not filtered**:
-`literature_coverage` (`src/pipelines/schemas.py:200`), `incomplete_queries`,
-`evidence_sufficiency` — one of `sufficient`, `limited`, `insufficient`
-(`src/pipelines/schemas.py:16`) — and both kinds of limitation are carried into the
-snapshot. Status `complete` does not mean the evidence was strong.
+Preserve `literature_coverage`, `incomplete_queries` and `evidence_sufficiency` in both
+profiles. The latter can be `sufficient`, `limited` or `insufficient`
+(`src/pipelines/schemas.py:16`). Apply the caveat rules in §3.5 for each source and
+profile. A `complete` report can still have limited evidence.
 
 ### 3.8 The archive interface
 
@@ -755,12 +753,13 @@ Opening a saved investigation:
    digest — no registry fetch, no provider, no network;
 4. renders from the snapshot only.
 
-Four outcomes, all of which keep the record readable as history:
+All five outcomes keep the validated record readable as history.
 
 | Outcome | Shown |
 |---|---|
 | artifact present, origin and digest match | the saved investigation, with its original provenance |
 | artifact missing | readable as history, labelled "the prediction this was made for is no longer present" |
+| artifact unreadable or identity unverifiable | readable as history, labelled “the original prediction could not be verified” (C-4a) |
 | artifact present, digest differs | readable as history, labelled "the prediction under this id has changed since this was saved" |
 | artifact present under a **different origin** than recorded | readable as history, labelled as a different artifact bearing the same id |
 
@@ -941,7 +940,7 @@ snapshot_evidence  (2 of 12 shown; all 12 rows present, in original order)
             | omissions "abstract withheld by default"
 
 snapshot_warning
-  source automatic_fixed | code literature_coverage_incomplete | location retrieval
+  source automatic_fixed | code literature_coverage_incomplete
     | action flagged
     | explanation "Some planned Europe PMC queries failed, were cut short or were not run,
        so relevant papers may be missing."
@@ -952,21 +951,25 @@ snapshot_warning
     | explanation "A statement was removed because none of its quotations could be verified
        in the retrieved material. The original wording, its relationship and its cited
        source are not retained. This does not show that no source exists elsewhere."
+```
+
+For comparison, the following warning belongs **only** to a reduced version of the
+same example, assuming the unrecognized caveat is nonessential (§3.5).
+
+```
+snapshot_warning  (citation_provenance_only)
   source manifest_text | code artifact_limitation_not_recognized
     | action flagged
     | explanation "This imported artifact records a scientific limitation in its own words.
-       The text is withheld from this reduced record; open the artifact's manifest to read
-       it."        (saved_report would carry the text; see §3.5 on manifest-supplied text)
+       The text is withheld from this reduced record. Open the artifact's manifest to read it."
 ```
 
-What the example demonstrates: `E4` is cited by three items **across three kinds**, which only
-`(kind, position)` pairs can express; item 3 keeps its position, relationship, predictions and
-`E3` reference while its statement is withheld; the hypothesis at position 2 withholds its
-statement, rationale and experiment together; `E1` is present but uncited; the dropped 4th
-finding has **no row at all** and survives only as a count, a code, a validation coordinate, an
-action and a fixed explanation; the warning's coordinate is labelled as a validation
-coordinate rather than a position; and the manifest-supplied caveat is disclosed without its
-text.
+Three items cite `E4`. Each reverse link identifies a kind and a position. The third
+published finding keeps its link to `E3` even though the statement is withheld. The second
+hypothesis omits its statement, rationale and proposed experiment. No item cites `E1`.
+The fourth published finding failed validation. Its warning retains the original
+validation coordinate and the snapshot has no item row for it. The separate reduced
+example discloses the manifest caveat without copying its text.
 
 ## 5. Open questions for the project owner
 
